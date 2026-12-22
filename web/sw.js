@@ -1,4 +1,4 @@
-const CACHE_NAME = 'magpie-v0.3.0';
+const CACHE_NAME = 'magpie-v0.4.0';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './oklab.js',
   './cutter.js',
   './storage.js',
+  './cloud.js',
   './app.js',
   './manifest.webmanifest',
   './icons/icon.svg',

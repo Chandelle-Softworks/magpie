@@ -3,7 +3,9 @@ package com.chandellesoftworks.magpie;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -11,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -20,20 +23,33 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_PERM = 1002;
+    private static final int REQ_CLOUD_CREATE = 1003;
+    private static final int REQ_CLOUD_OPEN = 1004;
+
+    private static final String PREFS_CLOUD = "magpie_cloud_backup";
+    private static final String KEY_CLOUD_URI = "uri";
+    private static final String KEY_CLOUD_NAME = "name";
+    private static final String KEY_CLOUD_PROVIDER = "provider";
+    private static final String KEY_CLOUD_SYNCED = "lastSyncedAt";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
     private String pendingSharedImageDataUrl;
+    private String pendingCloudInitialJson;
+    private String pendingCloudProviderHint;
     private boolean pageLoaded = false;
 
     @Override
@@ -128,6 +144,61 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void sendCloudCallback(JSONObject obj) {
+        final String quoted = JSONObject.quote(obj.toString());
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("window.MagpieCloudCallback && window.MagpieCloudCallback(" + quoted + ");", null);
+            }
+        });
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return c.getString(idx);
+            }
+        } catch (Exception ignored) {}
+        return "magpie-nest-backup.magpie.json";
+    }
+
+    private String detectProviderLabel(Uri uri, String fallbackHint) {
+        String auth = uri != null && uri.getAuthority() != null ? uri.getAuthority().toLowerCase() : "";
+        if (auth.contains("google") || auth.contains("docs.storage")) return "Google Drive";
+        if (auth.contains("microsoft") || auth.contains("skydrive") || auth.contains("onedrive")) return "OneDrive";
+        if (auth.contains("dropbox")) return "Dropbox";
+        if (auth.contains("nextcloud") || auth.contains("owncloud")) return "Nextcloud";
+        if (fallbackHint != null && !fallbackHint.isEmpty()) return fallbackHint;
+        return "Cloud Drive";
+    }
+
+    private void writeTextToUri(Uri uri, String content) throws Exception {
+        OutputStream os = null;
+        try {
+            os = getContentResolver().openOutputStream(uri, "wt");
+        } catch (Exception ignored) {}
+        if (os == null) {
+            os = getContentResolver().openOutputStream(uri, "w");
+        }
+        if (os == null) throw new Exception("Could not open cloud file for writing.");
+        try (OutputStream out = os) {
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        }
+    }
+
+    private String readTextFromUri(Uri uri) throws Exception {
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) throw new Exception("Could not open cloud file for reading.");
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+            return baos.toString("UTF-8");
+        }
+    }
+
     private String readImageUriAsDataUrl(Uri uri) {
         try (InputStream is = getContentResolver().openInputStream(uri)) {
             if (is == null) return null;
@@ -152,6 +223,56 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_FILE_CHOOSER && filePathCallback != null) {
             filePathCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             filePathCallback = null;
+            return;
+        }
+
+        if (requestCode == REQ_CLOUD_CREATE || requestCode == REQ_CLOUD_OPEN) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                JSONObject res = new JSONObject();
+                try { res.put("ok", false); res.put("cancelled", true); } catch (Exception ignored) {}
+                sendCloudCallback(res);
+                return;
+            }
+            final Uri uri = data.getData();
+            final int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            try {
+                getContentResolver().takePersistableUriPermission(uri, flags != 0 ? flags : (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+            } catch (Exception ignored) {}
+
+            final String displayName = queryDisplayName(uri);
+            final String providerLabel = detectProviderLabel(uri, pendingCloudProviderHint);
+            final String initialJson = pendingCloudInitialJson;
+            pendingCloudInitialJson = null;
+
+            new Thread(() -> {
+                JSONObject res = new JSONObject();
+                try {
+                    long now = System.currentTimeMillis();
+                    SharedPreferences prefs = getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE);
+                    prefs.edit()
+                        .putString(KEY_CLOUD_URI, uri.toString())
+                        .putString(KEY_CLOUD_NAME, displayName)
+                        .putString(KEY_CLOUD_PROVIDER, providerLabel)
+                        .putLong(KEY_CLOUD_SYNCED, now)
+                        .apply();
+
+                    if (requestCode == REQ_CLOUD_CREATE && initialJson != null) {
+                        writeTextToUri(uri, initialJson);
+                    } else if (requestCode == REQ_CLOUD_OPEN) {
+                        res.put("content", readTextFromUri(uri));
+                    }
+                    res.put("ok", true);
+                    res.put("fileName", displayName);
+                    res.put("providerLabel", providerLabel);
+                    res.put("lastSyncedAt", now);
+                } catch (Exception e) {
+                    try {
+                        res.put("ok", false);
+                        res.put("error", e.getMessage() != null ? e.getMessage() : "Cloud sync error.");
+                    } catch (Exception ignored) {}
+                }
+                sendCloudCallback(res);
+            }).start();
         }
     }
 
@@ -175,6 +296,110 @@ public class MainActivity extends Activity {
     }
 
     private class MagpieBridge {
+        @JavascriptInterface
+        public String getCloudBackupStatus() {
+            JSONObject obj = new JSONObject();
+            SharedPreferences prefs = getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE);
+            String uriStr = prefs.getString(KEY_CLOUD_URI, null);
+            try {
+                obj.put("supported", true);
+                obj.put("linked", uriStr != null && !uriStr.isEmpty());
+                obj.put("fileName", prefs.getString(KEY_CLOUD_NAME, "magpie-nest-backup.magpie.json"));
+                obj.put("providerLabel", prefs.getString(KEY_CLOUD_PROVIDER, "Cloud Drive"));
+                obj.put("lastSyncedAt", prefs.getLong(KEY_CLOUD_SYNCED, 0L));
+            } catch (Exception ignored) {}
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void pickNewCloudBackupFile(String suggestedName, String providerHint, String initialJson) {
+            pendingCloudInitialJson = initialJson;
+            pendingCloudProviderHint = providerHint;
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("application/json");
+                intent.putExtra(Intent.EXTRA_TITLE, suggestedName != null ? suggestedName : "magpie-nest-backup.magpie.json");
+                startActivityForResult(intent, REQ_CLOUD_CREATE);
+            });
+        }
+
+        @JavascriptInterface
+        public void linkExistingCloudBackupFile(String providerHint) {
+            pendingCloudProviderHint = providerHint;
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+                startActivityForResult(intent, REQ_CLOUD_OPEN);
+            });
+        }
+
+        @JavascriptInterface
+        public void writeCloudBackup(final String json) {
+            SharedPreferences prefs = getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE);
+            final String uriStr = prefs.getString(KEY_CLOUD_URI, null);
+            if (uriStr == null || uriStr.isEmpty()) {
+                JSONObject res = new JSONObject();
+                try { res.put("ok", false); res.put("unlinked", true); } catch (Exception ignored) {}
+                sendCloudCallback(res);
+                return;
+            }
+            new Thread(() -> {
+                JSONObject res = new JSONObject();
+                try {
+                    Uri uri = Uri.parse(uriStr);
+                    writeTextToUri(uri, json);
+                    long now = System.currentTimeMillis();
+                    prefs.edit().putLong(KEY_CLOUD_SYNCED, now).apply();
+                    res.put("ok", true);
+                    res.put("lastSyncedAt", now);
+                } catch (Exception e) {
+                    try { res.put("ok", false); res.put("error", e.getMessage() != null ? e.getMessage() : "Could not write cloud backup."); } catch (Exception ignored) {}
+                }
+                sendCloudCallback(res);
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void readCloudBackup() {
+            SharedPreferences prefs = getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE);
+            final String uriStr = prefs.getString(KEY_CLOUD_URI, null);
+            if (uriStr == null || uriStr.isEmpty()) {
+                JSONObject res = new JSONObject();
+                try { res.put("ok", false); res.put("unlinked", true); } catch (Exception ignored) {}
+                sendCloudCallback(res);
+                return;
+            }
+            new Thread(() -> {
+                JSONObject res = new JSONObject();
+                try {
+                    String content = readTextFromUri(Uri.parse(uriStr));
+                    res.put("ok", true);
+                    res.put("content", content);
+                } catch (Exception e) {
+                    try { res.put("ok", false); res.put("error", e.getMessage() != null ? e.getMessage() : "Could not read cloud backup."); } catch (Exception ignored) {}
+                }
+                sendCloudCallback(res);
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void unlinkCloudBackup() {
+            SharedPreferences prefs = getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE);
+            String uriStr = prefs.getString(KEY_CLOUD_URI, null);
+            if (uriStr != null) {
+                try {
+                    getContentResolver().releasePersistableUriPermission(
+                        Uri.parse(uriStr),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    );
+                } catch (Exception ignored) {}
+            }
+            prefs.edit().clear().apply();
+        }
+
         @JavascriptInterface
         public void shareImage(String dataUrl, String filename, String caption) {
             try {

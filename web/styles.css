@@ -1,4 +1,4 @@
-/* Magpie Design System v0.3 — True-Color Snatch, Live Preview, Interactive Swatches & Magpie Discard */
+/* Magpie Design System v0.4 — Multi-Cloud Backup & Slower Expressive Magpie Discard */
 :root {
   --bg-midnight: #0D1526;
   --bg-deep: #070C17;
@@ -198,12 +198,13 @@ html, body {
 .nest-item.discarding {
   pointer-events: none;
   z-index: 980 !important;
-  animation: itemTossedOut 0.52s cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  animation: itemTossedOut 0.85s cubic-bezier(0.32, 0, 0.67, 0) forwards;
 }
 @keyframes itemTossedOut {
   0% { opacity: 1; }
-  25% { opacity: 1; transform: translate(-50%, -80%) rotate(-18deg) scale(1.06); }
-  100% { opacity: 0; transform: translate(110%, -260%) rotate(58deg) scale(0.45); }
+  28% { opacity: 1; transform: translate(-50%, -78%) rotate(-16deg) scale(1.06); }
+  55% { opacity: 0.95; transform: translate(-10%, -125%) rotate(12deg) scale(0.92); }
+  100% { opacity: 0; transform: translate(115%, -260%) rotate(62deg) scale(0.45); }
 }
 
 .nest-item.dimmed { opacity: 0.15; filter: grayscale(0.75) blur(0.7px); pointer-events: none; }
@@ -348,14 +349,14 @@ html, body {
   animation: magpieArcSwoop 0.95s var(--ease-spring) forwards;
 }
 .bird-carrier.discard-flight {
-  animation: magpieDiscardSwoop 0.98s cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+  animation: magpieDiscardSwoop 1.55s cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
 }
 .bird-carrier.discard-flight .swoop-bird-img {
   transform: scaleX(-1);
 }
 .bird-carrier.discard-flight .carried-loot {
   left: auto; right: 20px; bottom: 24px;
-  animation: lootFlingAway 0.98s ease-in forwards;
+  animation: lootFlingAway 1.55s ease-in-out forwards;
 }
 
 .swoop-bird-img {
@@ -384,10 +385,11 @@ html, body {
   100% { transform: translate(-42px, -26px) scale(0.96) rotate(-6deg); opacity: 0.96; }
 }
 @keyframes magpieDiscardSwoop {
-  0% { transform: translate(-190px, 95px) scale(0.75) rotate(-14deg); opacity: 0; }
-  32% { transform: translate(-10px, 8px) scale(1.05) rotate(6deg); opacity: 1; }
-  58% { transform: translate(35px, -14px) scale(1.02) rotate(-10deg); opacity: 1; }
-  100% { transform: translate(235px, -145px) scale(0.72) rotate(-18deg); opacity: 0; }
+  0% { transform: translate(-195px, 96px) scale(0.76) rotate(-14deg); opacity: 0; }
+  28% { transform: translate(-12px, 10px) scale(1.05) rotate(6deg); opacity: 1; }
+  48% { transform: translate(4px, 2px) scale(1.04) rotate(2deg); opacity: 1; }
+  68% { transform: translate(48px, -22px) scale(1.01) rotate(-11deg); opacity: 1; }
+  100% { transform: translate(240px, -150px) scale(0.72) rotate(-18deg); opacity: 0; }
 }
 @keyframes lootSwing {
   0% { transform: rotate(-18deg) scale(0.75); }
@@ -396,8 +398,9 @@ html, body {
 }
 @keyframes lootFlingAway {
   0% { transform: translate(0, 0) rotate(0deg) scale(0.95); opacity: 1; }
-  45% { transform: translate(8px, -6px) rotate(14deg) scale(1); opacity: 1; }
-  100% { transform: translate(120px, -95px) rotate(135deg) scale(0.45); opacity: 0; }
+  46% { transform: translate(6px, -4px) rotate(10deg) scale(1.02); opacity: 1; }
+  64% { transform: translate(24px, -20px) rotate(28deg) scale(0.96); opacity: 1; }
+  100% { transform: translate(135px, -105px) rotate(145deg) scale(0.42); opacity: 0; }
 }
 @keyframes speechPop {
   0% { opacity: 0; transform: translateY(10px) scale(0.92); }
@@ -616,11 +619,39 @@ html, body {
 }
 .settings-brand { display: flex; align-items: center; gap: 12px; }
 .muted-small { font-size: 0.78rem; color: var(--muted); }
-.backup-notice {
-  margin: 0; padding: 11px 13px; border-radius: 12px;
-  background: rgba(244, 196, 48, 0.08); border: 1px solid rgba(244, 196, 48, 0.22);
-  color: var(--cream); font-size: 0.82rem; line-height: 1.45;
+.cloud-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 13px; border-radius: 16px;
+  background: rgba(8, 14, 27, 0.62); border: 1px solid rgba(244, 196, 48, 0.24);
 }
+.cloud-card-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+.cloud-hint {
+  margin: 0 0 10px; color: var(--muted); font-size: 0.8rem; line-height: 1.45;
+}
+.cloud-provider-row {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 9px;
+}
+.cloud-provider-btn {
+  background: rgba(28, 45, 77, 0.9); border: 1px solid rgba(244, 196, 48, 0.36);
+  color: var(--cream); border-radius: 12px; padding: 10px 6px;
+  font-size: 0.77rem; font-weight: 700; cursor: pointer; text-align: center;
+  transition: transform 0.14s var(--ease-spring), border-color 0.16s ease, background 0.16s ease;
+}
+.cloud-provider-btn:hover { border-color: var(--gold); color: var(--gold); background: rgba(244, 196, 48, 0.12); }
+.cloud-provider-btn:active { transform: scale(0.95); }
+.cloud-status-bar {
+  background: rgba(40, 142, 135, 0.14); border: 1px solid rgba(40, 142, 135, 0.42);
+  border-radius: 12px; padding: 10px 12px; margin-bottom: 4px;
+}
+.cloud-status-title {
+  font-size: 0.84rem; font-weight: 700; color: var(--cream);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cloud-status-time { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+.cloud-actions-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 4px; }
+.cloud-actions-row .btn-gold { flex: 1; padding: 9px 14px; font-size: 0.84rem; }
 .toggle-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem; padding: 6px 2px; cursor: pointer; }
 .settings-buttons { display: flex; flex-direction: column; gap: 9px; }
 

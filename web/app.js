@@ -1,4 +1,4 @@
-// Magpie v0.3 — True-Color Snatch, Live Preview, Interactive Swatches & Magpie Discard
+// Magpie v0.4 — Multi-Cloud Backup & Slower Expressive Magpie Discard
 (function () {
   'use strict';
 
@@ -62,6 +62,42 @@
         navigator.vibrate(kind === 'mine' ? [18, 30, 22] : 14);
       }
     } catch (_) {}
+  }
+
+  function queueCloudBackup() {
+    if (window.MagpieCloud && typeof MagpieCloud.scheduleAutoBackup === 'function') {
+      MagpieCloud.scheduleAutoBackup();
+    }
+  }
+
+  function formatRelativeSync(ts) {
+    if (!ts) return 'Not backed up yet';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 15) return 'Last backed up: Just now';
+    if (diffSec < 60) return `Last backed up: ${diffSec}s ago`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `Last backed up: ${diffMin}m ago`;
+    return 'Last backed up: ' + new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  async function refreshCloudUI() {
+    if (!window.MagpieCloud) return;
+    const status = await MagpieCloud.getStatus();
+    const unlinked = $('cloud-unlinked');
+    const linked = $('cloud-linked');
+    if (!unlinked || !linked) return;
+    if (status.linked) {
+      unlinked.classList.add('hidden');
+      linked.classList.remove('hidden');
+      const providerLabel = status.provider || 'Cloud Drive';
+      const fileLabel = status.fileName || 'magpie-nest-backup.magpie.json';
+      $('cloud-status-title').textContent = `☁ ${providerLabel} · ${fileLabel}`;
+      $('cloud-status-time').textContent = formatRelativeSync(status.lastSyncedAt);
+      $('toggle-cloud-auto').checked = Boolean(status.autoEnabled);
+    } else {
+      linked.classList.add('hidden');
+      unlinked.classList.remove('hidden');
+    }
   }
 
   function showToast(text, undoAction = null) {
@@ -375,6 +411,7 @@
       el.style.transform = `translate(-50%, -50%) rotate(${find.angle ?? 0}deg) scale(${find.scale ?? 1})`;
       if (moved) {
         MagpieStore.saveFind(find);
+        queueCloudBackup();
       } else {
         openInspector(find.id);
       }
@@ -389,6 +426,7 @@
       else find.scale = Math.max(0.55, Math.min(1.85, (find.scale || 1) + (e.deltaY > 0 ? -0.07 : 0.07)));
       el.style.transform = `translate(-50%, -50%) rotate(${find.angle || 0}deg) scale(${find.scale || 1})`;
       MagpieStore.saveFind(find);
+      queueCloudBackup();
     }, { passive: false });
   }
 
@@ -455,6 +493,7 @@
     });
     state.maxZ = 15 + shuffled.length;
     render();
+    queueCloudBackup();
     showToast('Rummaged the nest.');
     setTimeout(() => {
       state.isRummaging = false;
@@ -851,6 +890,7 @@
       if (existing) {
         Object.assign(existing, payload, { updatedAt: Date.now() });
         await MagpieStore.saveFind(existing);
+        queueCloudBackup();
         state.justStashedId = existing.id;
         render();
         showToast('Stashed.');
@@ -883,6 +923,7 @@
     };
     state.finds.push(find);
     await MagpieStore.saveFind(find);
+    queueCloudBackup();
     state.layerIndex = 0;
     state.justStashedId = find.id;
     render();
@@ -899,11 +940,12 @@
     }
 
     const quip = DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)];
-    await showBirdMoment(quip, 940, find, 'discard');
+    await showBirdMoment(quip, 1550, find, 'discard');
 
     const snapshot = { ...find };
     state.finds = state.finds.filter((f) => f.id !== find.id);
     await MagpieStore.deleteFind(find.id);
+    queueCloudBackup();
     render();
     showToast('Tossed out.', { type: 'discard', find: snapshot });
   }
@@ -1139,6 +1181,7 @@
     document.querySelectorAll('.level-btn').forEach((btn) => btn.addEventListener('click', async () => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find) return;
       find.level = btn.dataset.level; find.updatedAt = Date.now(); await MagpieStore.saveFind(find);
+      queueCloudBackup();
       document.querySelectorAll('.level-btn').forEach((b) => b.classList.toggle('active', b.dataset.level === find.level));
       render();
       if (find.level === 'mine') { haptic('mine'); showToast('Mine.'); }
@@ -1169,7 +1212,7 @@
     $('insp-note').addEventListener('change', async (e) => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find) return;
       find.note = e.target.value.trim(); if (find.kind === 'font') find.fontName = find.note;
-      await MagpieStore.saveFind(find); render();
+      await MagpieStore.saveFind(find); queueCloudBackup(); render();
     });
     $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('bench', find.kind, find); });
     $('btn-insp-share').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (find) shareSingleFind(find); });
@@ -1187,11 +1230,13 @@
       if (act.type === 'stash') {
         state.finds = state.finds.filter((f) => f.id !== act.findId);
         await MagpieStore.deleteFind(act.findId);
+        queueCloudBackup();
         render();
       } else if (act.type === 'discard' && act.find) {
         const restored = { ...act.find, updatedAt: Date.now() };
         state.finds.push(restored);
         await MagpieStore.saveFind(restored);
+        queueCloudBackup();
         state.justStashedId = restored.id;
         render();
         showToast('Brought it back.');
@@ -1204,16 +1249,91 @@
       const name = $('new-nest-input').value.trim(); if (!name) return;
       const nest = { id: 'nest-' + Date.now(), name, createdAt: Date.now() };
       await MagpieStore.saveNest(nest); state.nests.push(nest); state.activeNestId = nest.id;
+      queueCloudBackup();
       $('new-nest-input').value = ''; state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
       $('nests-modal').classList.add('hidden'); render();
     });
 
-    $('btn-settings').addEventListener('click', () => { $('toggle-reduce-motion').checked = state.reduceMotion; $('settings-modal').classList.remove('hidden'); });
+    $('btn-settings').addEventListener('click', () => {
+      $('toggle-reduce-motion').checked = state.reduceMotion;
+      refreshCloudUI();
+      $('settings-modal').classList.remove('hidden');
+    });
     $('btn-settings-close').addEventListener('click', () => $('settings-modal').classList.add('hidden'));
     $('toggle-reduce-motion').addEventListener('change', async (e) => {
       state.reduceMotion = e.target.checked; document.body.classList.toggle('reduce-motion', state.reduceMotion);
       await MagpieStore.setSetting('reduceMotion', state.reduceMotion);
     });
+
+    document.querySelectorAll('.cloud-provider-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.MagpieCloud) return;
+        const provider = btn.dataset.provider;
+        const res = await MagpieCloud.connectNew(provider);
+        await refreshCloudUI();
+        if (res.cancelled) return;
+        if (res.ok) {
+          showToast(res.shared ? `Shared backup to ${provider}.` : `Linked ${res.provider || provider}.`);
+        } else {
+          showToast(res.error || 'Could not link cloud backup.');
+        }
+      });
+    });
+
+    $('btn-cloud-link-existing').addEventListener('click', async () => {
+      if (!window.MagpieCloud) { $('import-input').click(); return; }
+      const res = await MagpieCloud.linkAndRestoreExisting();
+      if (res.useFileInput) { $('import-input').click(); return; }
+      await refreshCloudUI();
+      if (res.cancelled) return;
+      if (res.ok) {
+        state.nests = await MagpieStore.ensureDefaultNest();
+        state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
+        $('settings-modal').classList.add('hidden');
+        render();
+        showToast(`Restored ${res.finds} shiny finds.`);
+      } else {
+        showToast(res.error || 'Could not restore cloud backup.');
+      }
+    });
+
+    $('toggle-cloud-auto').addEventListener('change', async (e) => {
+      if (!window.MagpieCloud) return;
+      await MagpieCloud.setAutoBackup(e.target.checked);
+      showToast(e.target.checked ? 'Auto-backup on.' : 'Auto-backup paused.');
+    });
+
+    $('btn-cloud-backup-now').addEventListener('click', async () => {
+      if (!window.MagpieCloud) return;
+      const res = await MagpieCloud.backupNow(false);
+      await refreshCloudUI();
+      if (res.ok) showToast('Backed up to cloud.');
+      else if (res.needsPermission) showToast('Tap Back up now again to grant access.');
+      else showToast(res.error || 'Backup failed.');
+    });
+
+    $('btn-cloud-restore-now').addEventListener('click', async () => {
+      if (!window.MagpieCloud) return;
+      const res = await MagpieCloud.restoreFromLinked();
+      await refreshCloudUI();
+      if (res.ok) {
+        state.nests = await MagpieStore.ensureDefaultNest();
+        state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
+        $('settings-modal').classList.add('hidden');
+        render();
+        showToast(`Restored ${res.finds} shiny finds.`);
+      } else {
+        showToast(res.error || 'Could not restore from cloud.');
+      }
+    });
+
+    $('btn-cloud-unlink').addEventListener('click', async () => {
+      if (!window.MagpieCloud) return;
+      await MagpieCloud.unlink();
+      await refreshCloudUI();
+      showToast('Cloud backup unlinked.');
+    });
+
     $('btn-export-nest').addEventListener('click', async () => {
       const json = JSON.stringify(await MagpieStore.exportAll()), filename = `magpie-nest-${new Date().toISOString().slice(0, 10)}.magpie.json`;
       if (window.MagpieAndroid && typeof window.MagpieAndroid.exportNestFile === 'function') { window.MagpieAndroid.exportNestFile(json, filename); return; }
@@ -1227,6 +1347,7 @@
         const res = await MagpieStore.importAll(JSON.parse(await file.text()));
         state.nests = await MagpieStore.ensureDefaultNest();
         state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
+        queueCloudBackup();
         $('settings-modal').classList.add('hidden'); render(); showToast(`Imported ${res.finds} shiny finds.`);
       } catch (err) { showToast(err.message || 'Could not import backup.'); }
       e.target.value = '';
@@ -1258,6 +1379,10 @@
     const savedRM = await MagpieStore.getSetting('reduceMotion', null);
     if (savedRM !== null) state.reduceMotion = Boolean(savedRM);
     document.body.classList.toggle('reduce-motion', state.reduceMotion);
+    if (window.MagpieCloud) {
+      MagpieCloud.onStatusChange(refreshCloudUI);
+      refreshCloudUI();
+    }
     render();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

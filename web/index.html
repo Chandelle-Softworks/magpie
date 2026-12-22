@@ -407,13 +407,44 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.3.0 · On-device only</div>
+            <div class="muted-small">Ooh, Shiny · v0.4.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 
-        <p class="backup-notice">
-          Everything in your nest lives strictly on this device. No account, no cloud sync in v1 — if you lose this device without an export, the nest goes with it.
-        </p>
+        <div id="cloud-card" class="cloud-card">
+          <div class="cloud-card-head">
+            <span class="serif-title">Cloud Backup</span>
+            <span class="muted-small">Your drive, your nest</span>
+          </div>
+
+          <div id="cloud-unlinked">
+            <p class="cloud-hint">
+              Pick where to keep a live backup of your nest. Magpie saves straight to your own cloud folder — no Magpie account required.
+            </p>
+            <div class="cloud-provider-row">
+              <button class="cloud-provider-btn" data-provider="Google Drive" type="button">Google Drive</button>
+              <button class="cloud-provider-btn" data-provider="OneDrive" type="button">OneDrive</button>
+              <button class="cloud-provider-btn" data-provider="iCloud Drive" type="button">iCloud Drive</button>
+            </div>
+            <button id="btn-cloud-link-existing" class="pill-btn ghost full" type="button">Restore from existing cloud backup</button>
+          </div>
+
+          <div id="cloud-linked" class="hidden">
+            <div class="cloud-status-bar">
+              <div id="cloud-status-title" class="cloud-status-title">☁ Cloud Backup linked</div>
+              <div id="cloud-status-time" class="cloud-status-time">Not backed up yet</div>
+            </div>
+            <label class="toggle-row">
+              <span>Auto-backup on changes</span>
+              <input id="toggle-cloud-auto" type="checkbox" checked />
+            </label>
+            <div class="cloud-actions-row">
+              <button id="btn-cloud-backup-now" class="btn-gold" type="button">Back up now</button>
+              <button id="btn-cloud-restore-now" class="pill-btn ghost" type="button">Restore</button>
+              <button id="btn-cloud-unlink" class="pill-btn danger" type="button">Unlink</button>
+            </div>
+          </div>
+        </div>
 
         <label class="toggle-row">
           <span>Less motion (gentle fade instead of swoop)</span>
@@ -421,7 +452,7 @@
         </label>
 
         <div class="settings-buttons">
-          <button id="btn-export-nest" class="btn-gold full" type="button">Export nest (.magpie.json)</button>
+          <button id="btn-export-nest" class="pill-btn gold-outline full" type="button">Export nest (.magpie.json)</button>
           <button id="btn-import-nest" class="pill-btn ghost full" type="button">Import nest backup</button>
           <input id="import-input" type="file" accept=".json,application/json" class="hidden" />
         </div>
@@ -440,6 +471,7 @@
   <script src="oklab.js"></script>
   <script src="cutter.js"></script>
   <script src="storage.js"></script>
+  <script src="cloud.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
