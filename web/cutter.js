@@ -398,6 +398,7 @@
   }
 
   // opts.prefer = { x, y, hold }: in auto mode, the target the caller is already locked on
+  // opts.loop = [{ x, y }, ...]: a ring the finger drew (normalised); take the object inside it
   function segmentSubject(imageData, tapNormX = null, tapNormY = null, opts = null) {
     const w = imageData.width;
     const h = imageData.height;
@@ -412,94 +413,135 @@
     let mask = new Uint8Array(w * h);
     let shine = 0;
 
-    if (tapNormX != null && tapNormY != null) {
-      const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
-      const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
-      const seedIdx = seedY * w + seedX;
-      const seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
-      const seedBorderDist = dists[seedIdx];
-      const seedChroma = Math.hypot(seedLab.a, seedLab.b);
-
-      const strongBorderContrast = seedBorderDist > 0.11;
-      const bgThreshold = strongBorderContrast ? Math.max(0.055, Math.min(0.13, seedBorderDist * 0.42)) : 0;
-
-      const isDarkNeutral = seedLab.L < 0.34 && seedChroma < 0.05;
-      const localEdgeThresh = isDarkNeutral ? 0.068 : 0.092;
-      const seedColorThresh = isDarkNeutral ? 0.145 : 0.19;
-      const maxSpatialR2 = Math.pow(Math.min(w, h) * 0.56, 2);
-
-      const visited = new Uint8Array(w * h);
-      const queue = new Int32Array(w * h);
-      let head = 0, tail = 0;
-      visited[seedIdx] = 1;
-      mask[seedIdx] = 255;
-      queue[tail++] = seedIdx;
-
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = seedX + dx, ny = seedY + dy;
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-          const nIdx = ny * w + nx;
-          if (!visited[nIdx]) {
-            const dSeed = Math.hypot((Ls[nIdx] - seedLab.L) * 0.92, As[nIdx] - seedLab.a, Bs[nIdx] - seedLab.b);
-            if (dSeed < seedColorThresh * 1.15) {
-              visited[nIdx] = 1;
-              mask[nIdx] = 255;
-              queue[tail++] = nIdx;
-            }
-          }
-        }
-      }
-
-      while (head < tail) {
-        const cur = queue[head++];
-        const cx = cur % w;
-        const cy = (cur - cx) / w;
-        const cL = Ls[cur], cA = As[cur], cB = Bs[cur];
-
-        const neighbors = [
-          cx > 0 ? cur - 1 : -1,
-          cx < w - 1 ? cur + 1 : -1,
-          cy > 0 ? cur - w : -1,
-          cy < h - 1 ? cur + w : -1
-        ];
-
-        for (let k = 0; k < 4; k++) {
-          const n = neighbors[k];
-          if (n < 0 || visited[n]) continue;
-          const nx = n % w;
-          const ny = (n - nx) / w;
-          const dx = nx - seedX, dy = ny - seedY;
-          if (dx * dx + dy * dy > maxSpatialR2) continue;
-
-          const nL = Ls[n], nA = As[n], nB = Bs[n];
-          const localStep = Math.hypot((cL - nL) * 0.92, cA - nA, cB - nB);
-          const seedDist = Math.hypot((seedLab.L - nL) * 0.92, seedLab.a - nA, seedLab.b - nB);
-
-          let accept = false;
-          if (strongBorderContrast) {
-            accept = dists[n] > bgThreshold && (localStep < localEdgeThresh * 1.35 || seedDist < seedColorThresh);
-          } else {
-            accept = localStep < localEdgeThresh && seedDist < seedColorThresh;
-          }
-
-          if (accept) {
-            visited[n] = 1;
-            mask[n] = 255;
-            queue[tail++] = n;
-          }
-        }
-      }
-
-      mask = fillHoles(smoothMask(mask, w, h, Math.max(1, Math.round(w / 220))), w, h);
-
+    const shineOfMask = (m) => {
       const comp = [];
-      for (let i = 0; i < mask.length; i++) if (mask[i] >= 128) comp.push(i);
+      for (let i = 0; i < m.length; i++) if (m[i] >= 128) comp.push(i);
+      if (!comp.length) return 0;
       // The filled mask can take in a dark hole (a mug's handle gap): lift it to the object's own
       // lower tone before looking for highlights around it
       const tones = new Float32Array(comp.length);
       for (let i = 0; i < comp.length; i++) tones[i] = Vs[comp[i]];
-      shine = scoreComponentShininess(comp, bufs, localBrightness(Vs, mask, w, h, quantileOf(tones, 0.25)), scene);
+      return scoreComponentShininess(comp, bufs, localBrightness(Vs, m, w, h, quantileOf(tones, 0.25)), scene);
+    };
+
+    if (opts && opts.loop) {
+      mask = objectInLoop(imageData, opts.loop).mask;
+      shine = shineOfMask(mask);
+    } else if (tapNormX != null && tapNormY != null) {
+      const smoothRadius = Math.max(1, Math.round(w / 220));
+      // First the way a circled object is found: by what surrounds it. That takes the whole object,
+      // parts of other colours included, and does not care how dark it is.
+      const around = objectAroundTap(imageData, tapNormX, tapNormY);
+      if (around) {
+        mask = around;
+      } else {
+        const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
+        const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
+        const seedIdx = seedY * w + seedX;
+        const seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
+        const seedBorderDist = dists[seedIdx];
+        const seedChroma = Math.hypot(seedLab.a, seedLab.b);
+
+        const strongBorderContrast = seedBorderDist > 0.11;
+        const bgThreshold = strongBorderContrast ? Math.max(0.055, Math.min(0.13, seedBorderDist * 0.42)) : 0;
+
+        const isDarkNeutral = seedLab.L < 0.34 && seedChroma < 0.05;
+        const localEdgeThresh = isDarkNeutral ? 0.068 : 0.092;
+        const seedColorThresh = isDarkNeutral ? 0.145 : 0.19;
+        const maxSpatialR2 = Math.pow(Math.min(w, h) * 0.56, 2);
+
+        const visited = new Uint8Array(w * h);
+        const queue = new Int32Array(w * h);
+        let head = 0, tail = 0;
+        visited[seedIdx] = 1;
+        mask[seedIdx] = 255;
+        queue[tail++] = seedIdx;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = seedX + dx, ny = seedY + dy;
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const nIdx = ny * w + nx;
+            if (!visited[nIdx]) {
+              const dSeed = Math.hypot((Ls[nIdx] - seedLab.L) * 0.92, As[nIdx] - seedLab.a, Bs[nIdx] - seedLab.b);
+              if (dSeed < seedColorThresh * 1.15) {
+                visited[nIdx] = 1;
+                mask[nIdx] = 255;
+                queue[tail++] = nIdx;
+              }
+            }
+          }
+        }
+
+        while (head < tail) {
+          const cur = queue[head++];
+          const cx = cur % w;
+          const cy = (cur - cx) / w;
+          const cL = Ls[cur], cA = As[cur], cB = Bs[cur];
+
+          const neighbors = [
+            cx > 0 ? cur - 1 : -1,
+            cx < w - 1 ? cur + 1 : -1,
+            cy > 0 ? cur - w : -1,
+            cy < h - 1 ? cur + w : -1
+          ];
+
+          for (let k = 0; k < 4; k++) {
+            const n = neighbors[k];
+            if (n < 0 || visited[n]) continue;
+            const nx = n % w;
+            const ny = (n - nx) / w;
+            const dx = nx - seedX, dy = ny - seedY;
+            if (dx * dx + dy * dy > maxSpatialR2) continue;
+
+            const nL = Ls[n], nA = As[n], nB = Bs[n];
+            const localStep = Math.hypot((cL - nL) * 0.92, cA - nA, cB - nB);
+            const seedDist = Math.hypot((seedLab.L - nL) * 0.92, seedLab.a - nA, seedLab.b - nB);
+
+            let accept = false;
+            if (strongBorderContrast) {
+              accept = dists[n] > bgThreshold && (localStep < localEdgeThresh * 1.35 || seedDist < seedColorThresh);
+            } else {
+              accept = localStep < localEdgeThresh && seedDist < seedColorThresh;
+            }
+
+            if (accept) {
+              visited[n] = 1;
+              mask[n] = 255;
+              queue[tail++] = n;
+            }
+          }
+        }
+
+        mask = fillHoles(smoothMask(mask, w, h, smoothRadius), w, h);
+
+        // That growth leans on the object standing out from the colours round the frame edge. In a
+        // real photo something else dark is often at the edge too, and then a black object looks
+        // like background and nothing grows; or the surroundings pass for object and far too much
+        // does. Either way, go by outlines instead: the part the tap sits in, whatever its tone.
+        let grown = 0, onEdge = 0;
+        for (let i = 0; i < mask.length; i++) {
+          if (mask[i] < 128) continue;
+          grown++;
+          const x = i % w;
+          if (x === 0 || x === w - 1 || i < w || i >= mask.length - w) onEdge++;
+        }
+        // An object, however big, stands clear of most of the frame edge. A leak runs along it.
+        const leaked = onEdge > (w + h) * 0.5;
+        if (!strongBorderContrast || grown < w * h * 0.006 || leaked) {
+          const reach = createReach(imageData, true);
+          reach.touchPatch(seedX, seedY);
+          const k = stablePart(reach, Math.max(30, Math.round(w * h * 0.006)), Math.round(w * h * 0.45), 4 * (w + h));
+          if (k > 0) {
+            const part = snapToEdges(cheapestPixels(reach, k), bufs, w, h);
+            mask = fillHoles(smoothMask(part, w, h, smoothRadius), w, h);
+          } else if (leaked && grown > w * h * 0.6) {
+            // Most of the picture and no outline to it: that is the background, not an object
+            mask = new Uint8Array(w * h);
+          }
+        }
+      }
+      shine = shineOfMask(mask);
     } else {
       if (maxDist < 0.045) {
         return { ok: false, reason: 'nothing_shiny', mask, cx: 0.5, cy: 0.5, isShiny: false, shine: 0 };
@@ -552,99 +594,6 @@
     return out;
   }
 
-  // Grow a whole connected part (e.g. an entire picture frame, rim, or handle) around a seed
-  // using edge-aware OKLab material similarity.
-  function growWholePart(bufs, dists, w, h, seedX, seedY) {
-    const { Ls, As, Bs } = bufs;
-    const seedIdx = seedY * w + seedX;
-    const seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
-    const seedBorderDist = dists[seedIdx];
-    const seedChroma = Math.hypot(seedLab.a, seedLab.b);
-    const isDarkNeutral = seedLab.L < 0.34 && seedChroma < 0.055;
-
-    const runGrow = (tightness) => {
-      const localThresh = (isDarkNeutral ? 0.088 : 0.115) * tightness;
-      const materialThresh = (isDarkNeutral ? 0.20 : 0.26) * tightness;
-      const strongBg = seedBorderDist > 0.085;
-      const bgGuard = strongBg ? Math.max(0.042, Math.min(0.11, seedBorderDist * 0.38)) : 0;
-
-      const visited = new Uint8Array(w * h);
-      const grown = new Uint8Array(w * h);
-      const queue = new Int32Array(w * h);
-      let head = 0, tail = 0, count = 0;
-
-      visited[seedIdx] = 1;
-      grown[seedIdx] = 255;
-      queue[tail++] = seedIdx;
-      count++;
-
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const nx = seedX + dx, ny = seedY + dy;
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-          const nIdx = ny * w + nx;
-          if (!visited[nIdx]) {
-            const dSeed = Math.hypot((Ls[nIdx] - seedLab.L) * 0.72, As[nIdx] - seedLab.a, Bs[nIdx] - seedLab.b);
-            if (dSeed < materialThresh * 0.9) {
-              visited[nIdx] = 1;
-              grown[nIdx] = 255;
-              queue[tail++] = nIdx;
-              count++;
-            }
-          }
-        }
-      }
-
-      while (head < tail) {
-        const cur = queue[head++];
-        const cx = cur % w;
-        const cy = (cur - cx) / w;
-        const cL = Ls[cur], cA = As[cur], cB = Bs[cur];
-
-        const neighbors = [
-          cx > 0 ? cur - 1 : -1,
-          cx < w - 1 ? cur + 1 : -1,
-          cy > 0 ? cur - w : -1,
-          cy < h - 1 ? cur + w : -1
-        ];
-
-        for (let k = 0; k < 4; k++) {
-          const n = neighbors[k];
-          if (n < 0 || visited[n]) continue;
-          const nL = Ls[n], nA = As[n], nB = Bs[n];
-          // Weight lightness slightly lower than chroma so lit & shadowed sides of a frame stay connected
-          const localStep = Math.hypot((cL - nL) * 0.76, cA - nA, cB - nB);
-          const seedDist = Math.hypot((seedLab.L - nL) * 0.66, seedLab.a - nA, seedLab.b - nB);
-
-          let accept = false;
-          if (strongBg) {
-            accept = dists[n] > bgGuard && localStep < localThresh && seedDist < materialThresh;
-          } else {
-            accept = localStep < localThresh * 0.9 && seedDist < materialThresh * 0.85;
-          }
-
-          if (accept) {
-            visited[n] = 1;
-            grown[n] = 255;
-            queue[tail++] = n;
-            count++;
-          }
-        }
-      }
-      return { grown, count };
-    };
-
-    let res = runGrow(1.0);
-    // If a single tap spilled into >75% of the whole frame, retry with tighter edge sensitivity
-    if (res.count / (w * h) > 0.75) {
-      res = runGrow(0.62);
-    }
-    if (res.count < 24) {
-      res = runGrow(1.35);
-    }
-    return res;
-  }
-
   // How strongly the colour changes across each pixel, measured over a five-pixel span so that a
   // soft or anti-aliased edge counts as much as a hard one while gentle shading counts for little.
   function edgeStrengthFor(imageData, bufs) {
@@ -695,44 +644,26 @@
     return region;
   }
 
-  // Add a region to a mask, or take it away. Nothing outside the region changes, so an earlier
-  // edit (a hole tapped out of the middle, say) is never undone by a later one.
-  function applyRegion(baseMask, region, isAdd) {
-    const n = region.length;
-    const out = new Uint8Array(n);
-    let changed = 0;
-    for (let i = 0; i < n; i++) {
-      const had = Boolean(baseMask) && baseMask[i] >= 128;
-      const hit = region[i] >= 128;
-      const keep = isAdd ? (had || hit) : (had && !hit);
-      if (keep) out[i] = 255;
-      if (keep !== had) changed++;
-    }
-    return { mask: out, changed };
-  }
-
-  // One touch on the Refine canvas. The caller decides what the region does (add or remove):
-  //   wholePart(fill)  the entire similar part under the finger, for a plain tap
-  //   regionAt(reach)  only what lies within `reach` pixels of the touch, for a drag. Reach is
-  //                    counted along similar pixels: plain distance through matching material,
-  //                    slower through a different one, and an edge costs a long way to cross.
-  //                    So the selection creeps outward a few rows at a time as the finger moves
-  //                    away, and shrinks again as it comes back.
-  function beginSmartStroke(imageData, tapNormX, tapNormY) {
-    const w = imageData.width;
-    const h = imageData.height;
-    const n = w * h;
+  // ---- How far a touch spreads ----
+  // The cost of walking from the touched pixels to every other pixel: plain distance through matching
+  // material, slower through a different one, and an edge costs a long way to cross. Nothing here
+  // asks whether a pixel is light or dark, so a black object spreads exactly as a gold one does.
+  // Each touched pixel carries its own colour to compare against, so a finger sliding from one
+  // material onto another keeps working. `ordered` also keeps the pixels in the order they were
+  // reached, cheapest first (touch points must all be given before growing). `domain`, when given,
+  // marks the only pixels the spread may enter. `stride` is what a step over matching, edgeless
+  // ground costs: 1 measures distance, a small value measures little but the outlines crossed.
+  function createReach(imageData, ordered, domain = null, stride = 1) {
+    const w = imageData.width, h = imageData.height, n = w * h;
     const bufs = labBuffersFor(imageData);
     const { Ls, As, Bs } = bufs;
-    const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
-    const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
-    const seedIdx = seedY * w + seedX;
-    const smoothRadius = Math.max(1, Math.round(w / 260));
-
-    // Lazy shortest-path growth from the seed: only as much as the drag has asked for so far
-    let cost = null;
-    let heapIdx, heapCost, heapSize = 0, grownTo = -1;
-    let seedLab, edges;
+    const edges = edgeStrengthFor(imageData, bufs);
+    const cost = new Float32Array(n).fill(Infinity);
+    const from = new Int32Array(n);
+    const order = ordered ? new Int32Array(n) : null;
+    const refs = [];
+    let reached = 0;
+    let heapIdx = new Int32Array(4096), heapCost = new Float32Array(4096), heapSize = 0;
 
     const heapPush = (idx, c) => {
       if (heapSize === heapIdx.length) {
@@ -763,84 +694,611 @@
       heapIdx[i] = lastIdx; heapCost[i] = lastCost;
     };
 
-    const growTo = (reach) => {
-      if (!cost) {
-        cost = new Float32Array(n).fill(Infinity);
-        heapIdx = new Int32Array(2048);
-        heapCost = new Float32Array(2048);
-        seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
-        edges = edgeStrengthFor(imageData, bufs);
-        cost[seedIdx] = 0;
-        heapPush(seedIdx, 0);
-      }
-      if (reach <= grownTo) return;
-      grownTo = reach;
-      while (heapSize && heapCost[0] <= reach) {
-        const cur = heapIdx[0], c = heapCost[0];
-        heapPop();
-        if (c > cost[cur]) continue;
-        const cx = cur % w;
-        const cy = (cur - cx) / w;
-        for (let dy = -1; dy <= 1; dy++) {
-          const ny = cy + dy;
-          if (ny < 0 || ny >= h) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            if (!dx && !dy) continue;
-            const nx = cx + dx;
-            if (nx < 0 || nx >= w) continue;
-            const nIdx = ny * w + nx;
-            const nL = Ls[nIdx], nA = As[nIdx], nB = Bs[nIdx];
-            const edge = edges[nIdx] / 0.085;
-            const unlike = Math.hypot((seedLab.L - nL) * 0.6, seedLab.a - nA, seedLab.b - nB) / 0.22;
-            const step = (dx && dy ? 1.4142 : 1) * (1 + unlike * unlike) + 2 * edge * edge * edge;
-            const next = c + step;
-            if (next < cost[nIdx]) {
-              cost[nIdx] = next;
-              heapPush(nIdx, next);
+    return {
+      w, h, n, cost, order,
+      get reached() { return reached; },
+      // The cost of the next pixel still waiting, or Infinity when the whole picture is reached
+      get waiting() { return heapSize ? heapCost[0] : Infinity; },
+      // plain = compare against this pixel's own colour instead of the typical colour around it
+      touch(x, y, plain = false) {
+        const idx = y * w + x;
+        if (cost[idx] === 0) return;
+        from[idx] = refs.length;
+        if (plain) {
+          refs.push(Ls[idx], As[idx], Bs[idx]);
+        } else {
+          const lab = samplePatchMedianLab(Ls, As, Bs, w, h, x, y, 2);
+          refs.push(lab.L, lab.a, lab.b);
+        }
+        cost[idx] = 0;
+        heapPush(idx, 0);
+      },
+      // A fingertip, not a pinpoint: a touch that lands on a hairline or a letter starts beside it too
+      touchPatch(x, y, rad = 2) {
+        const lab = samplePatchMedianLab(Ls, As, Bs, w, h, x, y, 2);
+        const r = refs.length;
+        refs.push(lab.L, lab.a, lab.b);
+        for (let py = Math.max(0, y - rad); py <= Math.min(h - 1, y + rad); py++) {
+          for (let px = Math.max(0, x - rad); px <= Math.min(w - 1, x + rad); px++) {
+            const idx = py * w + px;
+            if (cost[idx] === 0 || (domain && !domain[idx])) continue;
+            from[idx] = r;
+            cost[idx] = 0;
+            heapPush(idx, 0);
+          }
+        }
+      },
+      // Spread to everything within `reach`, stopping early once `limit` pixels are reached
+      grow(reach, limit = Infinity) {
+        while (heapSize && heapCost[0] <= reach && reached < limit) {
+          const cur = heapIdx[0], c = heapCost[0];
+          heapPop();
+          if (c > cost[cur]) continue;
+          if (order) order[reached] = cur;
+          reached++;
+          const r = from[cur];
+          const rL = refs[r], rA = refs[r + 1], rB = refs[r + 2];
+          const cx = cur % w;
+          const cy = (cur - cx) / w;
+          for (let dy = -1; dy <= 1; dy++) {
+            const ny = cy + dy;
+            if (ny < 0 || ny >= h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (!dx && !dy) continue;
+              const nx = cx + dx;
+              if (nx < 0 || nx >= w) continue;
+              const nIdx = ny * w + nx;
+              if (domain && !domain[nIdx]) continue;
+              // Past a certain strength an edge is simply an edge: a hard outline and a harder one
+              // both stop a touch, and neither should drown out a soft outline elsewhere
+              const edge = Math.min(2.5, edges[nIdx] / 0.085);
+              const unlike = Math.hypot((rL - Ls[nIdx]) * 0.6, rA - As[nIdx], rB - Bs[nIdx]) / 0.22;
+              const next = Math.fround(c + (dx && dy ? 1.4142 : 1) * (stride + unlike * unlike) + 2 * edge * edge * edge);
+              if (next < cost[nIdx]) {
+                cost[nIdx] = next;
+                from[nIdx] = r;
+                heapPush(nIdx, next);
+              }
             }
           }
         }
       }
     };
+  }
 
-    return {
+  // Where does the spread from a touch stall? Inside one part it costs little to take in a few more
+  // pixels. At the part's outline the next few cost a great deal, all the way round. Returns how many
+  // of the cheapest pixels make up the part under the touch (between kMin and kMax), or -1 when the
+  // touch sits in something that just keeps going. `wall` is a cost no spread is allowed past.
+  // share = how strong an outline must be, next to the strongest one found, to be taken: 0.5 skips
+  // faint inner lines on the way to a firm outline, 0 takes the very first outline met.
+  function stablePart(reach, kMin, kMax, wall, share = 0.5) {
+    reach.grow(wall, Math.min(reach.n, Math.ceil(kMax * 1.15) + 2));
+    const R = reach.reached, { cost, order } = reach;
+    if (R < 12) return -1;
+    const last = cost[order[R - 1]];
+    // Past the last pixel reached lies either more of the picture or nothing at all
+    const beyond = reach.waiting === Infinity ? last : Math.max(wall, last);
+    const costAt = (k) => (k < 1 ? 0 : k <= R ? cost[order[k - 1]] : beyond);
+    const top = Math.min(kMax, R);
+    const ks = [], jumps = [];
+    let strongest = 0;
+    for (let k = Math.min(kMin, top); ; k = Math.min(top, Math.max(k + 1, Math.ceil(k * 1.02)))) {
+      const here = costAt(k);
+      // What the next 15% of ground costs, over what the last 15% did. Across open ground the two
+      // match, whatever the going; an outline all the way round makes the next lot far dearer.
+      const jump = (costAt(Math.ceil(k * 1.15)) - here) - 1.1 * (here - costAt(Math.floor(k / 1.15)));
+      const real = jump >= 8 ? jump : 0;
+      ks.push(k); jumps.push(real);
+      if (real > strongest) strongest = real;
+      if (k >= top) break;
+    }
+    if (!strongest) return -1;
+    let pick = 0;
+    while (!jumps[pick] || jumps[pick] < strongest * share) pick++;
+    // Settle on the top of that jump
+    for (let i = pick + 1; i < ks.length && ks[i] <= ks[pick] * 1.3; i++) {
+      if (jumps[i] > jumps[pick]) pick = i;
+    }
+    return ks[pick];
+  }
+
+  function cheapestPixels(reach, k) {
+    const raw = new Uint8Array(reach.n);
+    for (let i = 0; i < k; i++) raw[reach.order[i]] = 255;
+    return raw;
+  }
+
+  // Add a region to a mask, or take it away. Nothing outside the region changes, so an earlier
+  // edit (a hole tapped out of the middle, say) is never undone by a later one.
+  // limit = { cap, cost }: change at most `cap` pixels, keeping the ones cheapest to reach.
+  function applyRegion(baseMask, region, isAdd, limit = null) {
+    const n = region.length;
+    const out = new Uint8Array(n);
+    let changed = 0;
+    for (let i = 0; i < n; i++) {
+      const had = Boolean(baseMask) && baseMask[i] >= 128;
+      const hit = region[i] >= 128;
+      const keep = isAdd ? (had || hit) : (had && !hit);
+      if (keep) out[i] = 255;
+      if (keep !== had) changed++;
+    }
+    if (limit && changed > limit.cap) {
+      const flipped = [];
+      for (let i = 0; i < n; i++) {
+        if ((out[i] >= 128) !== (Boolean(baseMask) && baseMask[i] >= 128)) flipped.push(i);
+      }
+      const far = (i) => (limit.cost[i] < 1e30 ? limit.cost[i] : 1e30);
+      flipped.sort((a, b) => far(a) - far(b));
+      for (let k = limit.cap; k < flipped.length; k++) out[flipped[k]] = isAdd ? 0 : 255;
+      changed = limit.cap;
+    }
+    return { mask: out, changed };
+  }
+
+  // How much dearer than open ground a pixel must be to count as lying behind an outline
+  const OUTLINE_COST = 6;
+  // Walking in from a ring, plain ground costs next to nothing, so the cost says what was crossed
+  const COLLAR_STRIDE = 0.1;
+  const COLLAR_SLACK = 1.15;
+  // The widest faint stretch of an outline that is still sealed, as a share of the ring's size
+  const GAP_SHARE = 0.04;
+
+  // A tap may change this much of the picture and no more
+  const TAP_MAX_SHARE = 0.05;
+
+  // One touch on the Refine canvas. The caller decides what it does (add or remove):
+  //   tap(base, isAdd)  the part under the finger, and never more than TAP_MAX_SHARE of the picture.
+  //                     A part bigger than that comes a bite at a time, nearest the finger first.
+  //   moveTo() region() a slide: only what lies within a short reach of where the finger has been.
+  //                     The selection follows the finger and stops at edges. It does not spread out
+  //                     from where the slide began.
+  function beginSmartStroke(imageData, tapNormX, tapNormY) {
+    const w = imageData.width;
+    const h = imageData.height;
+    const n = w * h;
+    const bufs = labBuffersFor(imageData);
+    const clampX = (v) => Math.max(0, Math.min(w - 1, Math.round(v)));
+    const clampY = (v) => Math.max(0, Math.min(h - 1, Math.round(v)));
+    const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
+    const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
+    const smoothRadius = Math.max(1, Math.round(w / 260));
+    const slideReach = Math.max(4, Math.min(w, h) * 0.04);
+    let trail = null, lastX = seedX, lastY = seedY;
+
+    const tidy = (raw, count) => (count < 12 ? raw
+      : fillSmallHoles(smoothMask(snapToEdges(raw, bufs, w, h), w, h, smoothRadius), w, h, Math.max(24, Math.round(count * 0.03))));
+
+    const stroke = {
       w,
       h,
       seedX,
       seedY,
-      regionAt(reach) {
-        const limit = Math.max(0, Math.min(reach, 4 * (w + h)));
-        growTo(limit);
+      moveTo(normX, normY) {
+        if (!trail) {
+          trail = createReach(imageData, false);
+          trail.touchPatch(seedX, seedY);
+        }
+        const x = clampX(normX * w), y = clampY(normY * h);
+        const steps = Math.max(Math.abs(x - lastX), Math.abs(y - lastY));
+        for (let s = 1; s <= steps; s++) {
+          trail.touch(Math.round(lastX + ((x - lastX) * s) / steps), Math.round(lastY + ((y - lastY) * s) / steps));
+        }
+        lastX = x;
+        lastY = y;
+        trail.grow(slideReach);
+      },
+      region() {
+        if (!trail) stroke.moveTo(seedX / w, seedY / h);
         const raw = new Uint8Array(n);
         let count = 0;
-        for (let i = 0; i < n; i++) if (cost[i] <= limit) { raw[i] = 255; count++; }
-        if (count < 12) return raw;
-        snapToEdges(raw, bufs, w, h);
-        return fillSmallHoles(smoothMask(raw, w, h, smoothRadius), w, h, Math.max(24, Math.round(count * 0.03)));
+        for (let i = 0; i < n; i++) if (trail.cost[i] <= slideReach) { raw[i] = 255; count++; }
+        return tidy(raw, count);
       },
-      wholePart(fillAllHoles = true) {
-        const res = growWholePart(bufs, borderDistsFor(imageData, bufs), w, h, seedX, seedY);
-        const smooth = smoothMask(res.grown, w, h, smoothRadius);
-        const mask = fillAllHoles
-          ? fillHoles(smooth, w, h)
-          : fillSmallHoles(smooth, w, h, Math.max(24, Math.round(res.count * 0.03)));
-        return { mask, count: res.count };
+      tap(baseMask, isAdd, maxShare = TAP_MAX_SHARE) {
+        const cap = Math.max(1, Math.floor(n * maxShare));
+        const reach = createReach(imageData, true);
+        reach.touchPatch(seedX, seedY);
+        let k = stablePart(reach, Math.max(30, Math.round(n * 0.0003)), Math.round(cap * 0.8), 4 * (w + h));
+        const whole = k > 0;
+        if (!whole) k = Math.min(reach.reached, Math.round(cap * 0.5));
+        const res = applyRegion(baseMask, tidy(cheapestPixels(reach, k), k), isAdd, { cap, cost: reach.cost });
+        return { mask: res.mask, changed: res.changed, whole };
       }
     };
+    return stroke;
   }
 
-  // Intelligent additive tap for Refine: grows a connected part around the tapped point and unions it with existingMask.
+  // A tap off the cutout: add the part under the finger
   function smartAddRegionAt(imageData, existingMask, tapNormX, tapNormY) {
-    const part = beginSmartStroke(imageData, tapNormX, tapNormY).wholePart(true);
-    const res = applyRegion(existingMask, part.mask, true);
-    return { ok: res.changed > 10 || part.count > 20, mask: res.mask, added: res.changed };
+    const res = beginSmartStroke(imageData, tapNormX, tapNormY).tap(existingMask, true);
+    return { ok: res.changed > 10, mask: res.mask, added: res.changed, whole: res.whole };
   }
 
-  // The matching tap to take a part back out of the selection
+  // A tap on the cutout: take the part under the finger back out
   function smartRemoveRegionAt(imageData, existingMask, tapNormX, tapNormY) {
-    const part = beginSmartStroke(imageData, tapNormX, tapNormY).wholePart(false);
-    const res = applyRegion(existingMask, part.mask, false);
-    return { ok: res.changed > 10, mask: res.mask, removed: res.changed };
+    const res = beginSmartStroke(imageData, tapNormX, tapNormY).tap(existingMask, false);
+    return { ok: res.changed > 10, mask: res.mask, removed: res.changed, whole: res.whole };
+  }
+
+  // ---- Circling something ----
+  // Did the finger draw a ring? Returns the points of the ring, or null for a tap, a line, a hook or
+  // a scrub back and forth. The ends need not quite meet, and a tail that overshoots is trimmed.
+  // minSize is the smallest ring worth the name, in the same units as the points.
+  function closedLoop(points, minSize = 24) {
+    const m = points ? points.length : 0;
+    if (m < 8) return null;
+    const along = new Float32Array(m);
+    for (let i = 1; i < m; i++) {
+      along[i] = along[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    const total = along[m - 1];
+    if (total < minSize * 3) return null;
+
+    // Where the path's tail comes back closest to its head
+    let best = null;
+    for (let i = 0; i < m && along[i] <= total * 0.3; i++) {
+      for (let j = m - 1; j > i && along[j] >= total * 0.6; j--) {
+        const run = along[j] - along[i];
+        const gap = Math.hypot(points[j].x - points[i].x, points[j].y - points[i].y);
+        if (!best || gap / run < best.gap / best.run) best = { i, j, gap, run };
+      }
+    }
+    if (!best || best.gap > Math.max(minSize * 0.5, best.run * 0.12)) return null;
+
+    const loop = points.slice(best.i, best.j + 1);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, area = 0;
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      const p = loop[i], q = loop[j];
+      area += q.x * p.y - p.x * q.y;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    if (Math.min(maxX - minX, maxY - minY) < minSize) return null;
+    // A ring holds a lot of ground for its length. A scrub or a hairpin holds almost none.
+    if ((2 * Math.PI * Math.abs(area)) / (best.run * best.run) < 0.3) return null;
+    return loop;
+  }
+
+  // Everything a ring goes round, however many times it winds
+  function fillLoop(poly, w, h) {
+    const mask = new Uint8Array(w * h);
+    const m = poly.length;
+    for (let y = 0; y < h; y++) {
+      const py = y + 0.5;
+      const hits = [];
+      for (let i = 0, j = m - 1; i < m; j = i++) {
+        const a = poly[j], b = poly[i];
+        if ((a.y > py) === (b.y > py)) continue;
+        hits.push({ x: a.x + ((py - a.y) / (b.y - a.y)) * (b.x - a.x), turn: b.y > a.y ? 1 : -1 });
+      }
+      hits.sort((p, q) => p.x - q.x);
+      let winding = 0;
+      for (let k = 0; k + 1 < hits.length; k++) {
+        winding += hits[k].turn;
+        if (!winding) continue;
+        const x0 = Math.max(0, Math.ceil(hits[k].x - 0.5)), x1 = Math.min(w - 1, Math.floor(hits[k + 1].x - 0.5));
+        for (let x = x0; x <= x1; x++) mask[y * w + x] = 255;
+      }
+    }
+    return mask;
+  }
+
+  // How far each pixel lies outside a mask, in pixels (0 inside it)
+  function distanceOutside(mask, w, h) {
+    const far = w + h;
+    const d = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) d[i] = mask[i] >= 128 ? 0 : far;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        let v = d[i];
+        if (!v) continue;
+        if (x > 0 && d[i - 1] + 1 < v) v = d[i - 1] + 1;
+        if (y > 0) {
+          if (d[i - w] + 1 < v) v = d[i - w] + 1;
+          if (x > 0 && d[i - w - 1] + 1.4142 < v) v = d[i - w - 1] + 1.4142;
+          if (x < w - 1 && d[i - w + 1] + 1.4142 < v) v = d[i - w + 1] + 1.4142;
+        }
+        d[i] = v;
+      }
+    }
+    for (let y = h - 1; y >= 0; y--) {
+      for (let x = w - 1; x >= 0; x--) {
+        const i = y * w + x;
+        let v = d[i];
+        if (!v) continue;
+        if (x < w - 1 && d[i + 1] + 1 < v) v = d[i + 1] + 1;
+        if (y < h - 1) {
+          if (d[i + w] + 1 < v) v = d[i + w] + 1;
+          if (x < w - 1 && d[i + w + 1] + 1.4142 < v) v = d[i + w + 1] + 1.4142;
+          if (x > 0 && d[i + w - 1] + 1.4142 < v) v = d[i + w - 1] + 1.4142;
+        }
+        d[i] = v;
+      }
+    }
+    return d;
+  }
+
+  // The pieces of a candidate mask worth keeping as "the object in the ring": mostly inside the
+  // ring, and scored by how much of each sits inside it and how near its middle. Small strays and
+  // a neighbour that only leans in are dropped. Returns null when nothing much is left.
+  // With a seed (a pixel index), only the piece under it counts.
+  function piecesInLoop(cand, inside, insideCount, midX, midY, w, h, seed = -1) {
+    const n = w * h;
+    const seen = new Uint8Array(n);
+    const queue = new Int32Array(n);
+    const pieces = [];
+    const span = Math.sqrt(insideCount) * 0.56;
+    for (let i = 0; i < n; i++) {
+      if (cand[i] < 128 || seen[i]) continue;
+      let head = 0, tail = 0, within = 0, px = 0, py = 0;
+      queue[tail++] = i;
+      seen[i] = 1;
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        if (inside[cur]) { within++; px += cx; py += cy; }
+        if (cx > 0) { const q = cur - 1; if (!seen[q] && cand[q] >= 128) { seen[q] = 1; queue[tail++] = q; } }
+        if (cx < w - 1) { const q = cur + 1; if (!seen[q] && cand[q] >= 128) { seen[q] = 1; queue[tail++] = q; } }
+        if (cy > 0) { const q = cur - w; if (!seen[q] && cand[q] >= 128) { seen[q] = 1; queue[tail++] = q; } }
+        if (cy < h - 1) { const q = cur + w; if (!seen[q] && cand[q] >= 128) { seen[q] = 1; queue[tail++] = q; } }
+      }
+      if (seed >= 0) {
+        let holds = false;
+        for (let q = 0; q < tail && !holds; q++) {
+          const d = queue[q] - seed;
+          // within two pixels of the seed, on its own row or the rows beside it
+          holds = Math.abs(d) <= 2 || Math.abs(d - w) <= 2 || Math.abs(d + w) <= 2 || Math.abs(d - 2 * w) <= 2 || Math.abs(d + 2 * w) <= 2;
+        }
+        if (!holds) continue;
+        const only = new Uint8Array(n);
+        for (let q = 0; q < tail; q++) only[queue[q]] = 255;
+        return only;
+      }
+      if (within < tail * 0.5) continue;
+      const off = Math.hypot(px / within - midX, py / within - midY) / span;
+      pieces.push({ pixels: queue.slice(0, tail), within, score: within * Math.max(0.25, 1 - 0.7 * off) });
+    }
+    if (!pieces.length) return null;
+    pieces.sort((p, q) => q.score - p.score);
+    const out = new Uint8Array(n);
+    let taken = 0;
+    for (const piece of pieces) {
+      if (piece.within < pieces[0].within * 0.25) continue;
+      for (let i = 0; i < piece.pixels.length; i++) out[piece.pixels[i]] = 255;
+      taken += piece.pixels.length;
+    }
+    return taken >= Math.max(12, insideCount * 0.02) ? out : null;
+  }
+
+  // An outline often has a faint stretch (a reflection the colour of the desk, a shadow), and a walk
+  // that slips through it floods the whole object from inside. Keep only the walked ground that
+  // connects to the outside of the ring by a way at least 2 * gap + 1 pixels wide.
+  function sealGaps(walked, inside, domain, w, h, gap) {
+    const n = w * h;
+    const blocked = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (domain[i] && !walked[i]) blocked[i] = 255;
+    const room = distanceOutside(blocked, w, h);
+    const core = new Uint8Array(n);
+    const queue = new Int32Array(n);
+    let head = 0, tail = 0;
+    for (let i = 0; i < n; i++) {
+      if (!inside[i] && room[i] > gap) { core[i] = 255; queue[tail++] = i; }
+    }
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % w;
+      if (cx > 0) { const q = cur - 1; if (!core[q] && room[q] > gap) { core[q] = 255; queue[tail++] = q; } }
+      if (cx < w - 1) { const q = cur + 1; if (!core[q] && room[q] > gap) { core[q] = 255; queue[tail++] = q; } }
+      if (cur >= w) { const q = cur - w; if (!core[q] && room[q] > gap) { core[q] = 255; queue[tail++] = q; } }
+      if (cur < n - w) { const q = cur + w; if (!core[q] && room[q] > gap) { core[q] = 255; queue[tail++] = q; } }
+    }
+    const near = distanceOutside(core, w, h);
+    for (let i = 0; i < n; i++) if (walked[i] && inside[i] && near[i] > gap + 1) walked[i] = 0;
+    return walked;
+  }
+
+  // The object inside a ring the finger drew (loop = points normalised to the picture).
+  // What lies just outside the ring is taken to be the surroundings, so only the colours around this
+  // one object matter: a black thing on a brown desk is found even when the photo has other black
+  // things in it. Three tries, in turn:
+  //   1. Walk in from the ring until an outline stops the walk all the way round. What is left in
+  //      the middle is the object, whatever its own tones (a glossy black body with a pale
+  //      reflection along it is still one object).
+  //   2. Failing an outline, take whatever inside is unlike the surroundings in colour.
+  //   3. Failing that, the ring was probably drawn on the object itself: spread out from it to the
+  //      nearest outline.
+  // found = false means none of them worked, and the mask is simply what was circled.
+  // opts.seed (a pixel index) asks only for the piece under that pixel, by outline alone (try 1).
+  function objectInLoop(imageData, loop, opts = null) {
+    const seed = opts && opts.seed != null ? opts.seed : -1;
+    const w = imageData.width, h = imageData.height, n = w * h;
+    const bufs = labBuffersFor(imageData);
+    const { Ls, As, Bs } = bufs;
+    const poly = loop.map((p) => ({ x: p.x * w, y: p.y * h }));
+    const inside = fillLoop(poly, w, h);
+    let insideCount = 0, sumX = 0, sumY = 0;
+    for (let i = 0; i < n; i++) {
+      if (inside[i]) { insideCount++; sumX += i % w; sumY += (i - (i % w)) / w; }
+    }
+    if (insideCount < 24) return { found: false, mask: inside };
+    const midX = sumX / insideCount, midY = sumY / insideCount;
+    const smoothRadius = Math.max(1, Math.round(w / 220));
+    const wall = 4 * (w + h);
+    const finish = (mask) => ({ found: true, mask: fillHoles(smoothMask(mask, w, h, smoothRadius), w, h) });
+    const countOf = (mask) => { let c = 0; for (let i = 0; i < n; i++) if (mask[i] >= 128) c++; return c; };
+    let outlined = null;
+
+    const size = Math.sqrt(insideCount);
+    const band = Math.max(3, Math.round(size * 0.08));
+    const away = distanceOutside(inside, w, h);
+
+    // The surroundings: colours in a band just beyond the ring, grouped. Rare ones are dropped, so
+    // a corner of the object poking through the line is not mistaken for background.
+    const groupOf = (i) => Math.round(Ls[i] / 0.07) * 4096 + Math.round(As[i] / 0.05 + 20) * 64 + Math.round(Bs[i] / 0.05 + 20);
+    const groups = new Map();
+    let sampled = 0;
+    // An imagined ring round a tap often runs off the picture. There the frame edge stands in for it.
+    const onFrame = (i) => { const x = i % w; return x === 0 || x === w - 1 || i < w || i >= n - w; };
+    const inBand = (i) => (away[i] > 0 ? away[i] <= band : seed >= 0 && onFrame(i));
+    for (let i = 0; i < n; i++) {
+      if (!inBand(i)) continue;
+      const key = groupOf(i);
+      let g = groups.get(key);
+      if (!g) { g = { L: 0, a: 0, b: 0, count: 0 }; groups.set(key, g); }
+      g.L += Ls[i]; g.a += As[i]; g.b += Bs[i]; g.count++;
+      sampled++;
+    }
+
+    if (sampled >= 16) {
+      const common = new Set();
+      const surroundings = [];
+      for (const [key, g] of groups) {
+        if (g.count < Math.max(2, sampled * 0.012)) continue;
+        common.add(key);
+        surroundings.push({ L: g.L / g.count, a: g.a / g.count, b: g.b / g.count });
+      }
+
+      // 1. In from the ring to the outline. Walking in over plain surroundings costs about the same
+      // for every pixel of depth, and the first few pixels inside the ring say how much. Whatever
+      // costs clearly more than its depth explains lies behind an outline.
+      const domain = new Uint8Array(n);
+      for (let i = 0; i < n; i++) if (inside[i] || inBand(i)) domain[i] = 1;
+      const collar = createReach(imageData, false, domain, COLLAR_STRIDE);
+      let sources = 0;
+      for (let i = 0; i < n; i++) {
+        if (inBand(i) && common.has(groupOf(i))) { collar.touch(i % w, (i - (i % w)) / w, true); sources++; }
+      }
+      if (sources >= 8) {
+        collar.grow(wall);
+        const outside = new Uint8Array(n);
+        for (let i = 0; i < n; i++) if (!inside[i] || (seed >= 0 && onFrame(i))) outside[i] = 255;
+        const depth = distanceOutside(outside, w, h);
+        const shallow = Math.max(4, size * 0.12);
+        const rates = [];
+        for (let i = 0; i < n; i++) {
+          if (inside[i] && depth[i] >= 2 && depth[i] <= shallow) rates.push(Math.min(collar.cost[i], wall) / depth[i]);
+        }
+        const going = rates.length
+          ? Math.max(COLLAR_STRIDE, Math.min(COLLAR_STRIDE + 2.5, quantileOf(Float32Array.from(rates), 0.5)))
+          : COLLAR_STRIDE;
+        // An edge is felt from both sides, so the walk stops a couple of pixels short of the
+        // outline: bring it up to the outline itself
+        const walked = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+          if (domain[i] && Math.min(collar.cost[i], wall) - COLLAR_SLACK * going * depth[i] <= OUTLINE_COST) walked[i] = 255;
+        }
+        sealGaps(walked, inside, domain, w, h, Math.max(2, Math.round(size * GAP_SHARE)));
+        snapToEdges(walked, bufs, w, h);
+        const cand = new Uint8Array(n);
+        for (let i = 0; i < n; i++) if (inside[i] && !walked[i]) cand[i] = 255;
+        const kept = piecesInLoop(smoothMask(cand, w, h, smoothRadius), inside, insideCount, midX, midY, w, h, seed);
+        if (kept) outlined = { mask: kept, count: countOf(kept) };
+      }
+      if (seed >= 0) return outlined ? finish(outlined.mask) : { found: false, mask: inside };
+      // A convincing find fills a fair part of the ring. A sliver may only be a detail of something
+      // the ring was drawn on, so keep it in hand and look further.
+      if (outlined && outlined.count >= insideCount * 0.25) return finish(outlined.mask);
+
+      // 2. Whatever inside is unlike the surroundings in colour
+      if (surroundings.length && !outlined) {
+        const unlike = new Float32Array(n);
+        const insideUnlike = new Float32Array(insideCount);
+        let k = 0;
+        for (let i = 0; i < n; i++) {
+          if (!inside[i]) continue;
+          unlike[i] = minDistToSamples(Ls[i], As[i], Bs[i], surroundings);
+          insideUnlike[k++] = unlike[i];
+        }
+        const strongest = quantileOf(insideUnlike, 0.99);
+        if (strongest >= 0.045) {
+          const thresh = Math.max(0.068, Math.min(0.165, strongest * 0.31));
+          const cand = new Uint8Array(n);
+          for (let i = 0; i < n; i++) if (inside[i] && unlike[i] >= thresh) cand[i] = 255;
+          const kept = piecesInLoop(smoothMask(cand, w, h, smoothRadius), inside, insideCount, midX, midY, w, h);
+          if (kept) outlined = { mask: kept, count: countOf(kept) };
+        }
+      }
+      if (outlined && outlined.count >= insideCount * 0.25) return finish(outlined.mask);
+    }
+    if (seed >= 0) return { found: false, mask: inside };
+
+    // 3. Out from the ring to the nearest outline, as long as that is not far
+    const spread = createReach(imageData, true);
+    for (let i = 0; i < n; i++) if (inside[i]) spread.touch(i % w, (i - (i % w)) / w, true);
+    const k = stablePart(spread, Math.round(insideCount * 1.03), Math.round(insideCount * 2.2), wall, 0);
+    if (k > 0) return finish(snapToEdges(cheapestPixels(spread, k), bufs, w, h));
+    if (outlined) return finish(outlined.mask);
+
+    return { found: false, mask: snapToEdges(smoothMask(inside, w, h, smoothRadius), bufs, w, h) };
+  }
+
+  // A smaller copy of a picture, for a quick first look
+  function shrunk(imageData, maxDim) {
+    const w = imageData.width, h = imageData.height, src = imageData.data;
+    const f = Math.ceil(Math.max(w, h) / maxDim);
+    if (f <= 1) return imageData;
+    const sw = Math.floor(w / f), sh = Math.floor(h / f);
+    const data = new Uint8ClampedArray(sw * sh * 4);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        let r = 0, g = 0, b = 0;
+        for (let dy = 0; dy < f; dy++) {
+          for (let dx = 0; dx < f; dx++) {
+            const p = ((y * f + dy) * w + x * f + dx) * 4;
+            r += src[p]; g += src[p + 1]; b += src[p + 2];
+          }
+        }
+        const q = (y * sw + x) * 4;
+        data[q] = r / (f * f); data[q + 1] = g / (f * f); data[q + 2] = b / (f * f); data[q + 3] = 255;
+      }
+    }
+    return { width: sw, height: sh, data };
+  }
+
+  // The object a tap points at, found the way a circled one is: imagine rings of growing size round
+  // the tap, and take the first whose surroundings wall off one object that holds the tap and sits
+  // clear of the ring. It goes by what is around the object, not by what the frame edge looks like,
+  // so it works on a black object in a photo that has other dark things in it. Null when no ring
+  // manages it (the tap is on the background, or the object is as big as the picture).
+  const RING_SHARES = [0.1, 0.16, 0.24, 0.34, 0.46];
+  function objectInRingAround(imageData, normX, normY, share) {
+    const w = imageData.width, h = imageData.height;
+    const radius = share * Math.min(w, h);
+    const sx = Math.max(0, Math.min(w - 1, Math.round(normX * w))), sy = Math.max(0, Math.min(h - 1, Math.round(normY * h)));
+    const loop = [];
+    for (let i = 0; i < 32; i++) {
+      const a = (i * Math.PI) / 16;
+      loop.push({ x: (sx + 0.5 + radius * Math.cos(a)) / w, y: (sy + 0.5 + radius * Math.sin(a)) / h });
+    }
+    const res = objectInLoop(imageData, loop, { seed: sy * w + sx });
+    if (!res.found) return null;
+    let count = 0;
+    const clear = (radius - 3) * (radius - 3);
+    for (let i = 0; i < w * h; i++) {
+      if (res.mask[i] < 128) continue;
+      count++;
+      const dx = (i % w) - sx, dy = (i - (i % w)) / w - sy;
+      // Reaching the ring means the ring cut through it: too small a ring
+      if (dx * dx + dy * dy > clear) return null;
+    }
+    return count >= Math.max(30, w * h * 0.006) ? res.mask : null;
+  }
+
+  function objectAroundTap(imageData, normX, normY) {
+    const small = shrunk(imageData, 180);
+    for (const share of RING_SHARES) {
+      const quick = objectInRingAround(small, normX, normY, share);
+      if (!quick) continue;
+      if (small === imageData) return quick;
+      const full = objectInRingAround(imageData, normX, normY, share);
+      if (full) return full;
+    }
+    return null;
   }
 
   function segmentPreview(source, tapNormX = null, tapNormY = null, opts = null) {
@@ -1302,6 +1760,9 @@
     smartRemoveRegionAt,
     beginSmartStroke,
     applyRegion,
+    closedLoop,
+    objectInLoop,
+    TAP_MAX_SHARE,
     segmentPreview,
     drawMaskContourOverlay,
     renderStickerDataUrl,

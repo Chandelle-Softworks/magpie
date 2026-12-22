@@ -135,8 +135,10 @@ test('a held target keeps its object even when another one scores higher', () =>
   assert.ok(held.ok && held.cx < 0.4, `held at x=${held.cx}`);
 });
 
-// ---- Tap and drag selection ----
+// ---- Tap, slide and circle selection ----
 const GOLD = [226, 180, 62];
+const BLUE = [70, 150, 190];
+const at = (x, y, w = 200) => y * w + x;
 
 function goldDisc() {
   return scene(200, 200, SLATE).disc(100, 100, 44, GOLD).noise(3, 7).img;
@@ -151,29 +153,67 @@ function farthestFrom(mask, w, cx, cy) {
   return far;
 }
 
-test('dragging grows the region a little at a time and an edge stops it', () => {
+// A ring of points, in pixels
+function ringOf(cx, cy, rx, ry = rx, turns = 1, points = 48) {
+  const out = [];
+  for (let i = 0; i <= points * turns; i++) {
+    const a = (i * 2 * Math.PI) / points;
+    out.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
+  }
+  return out;
+}
+const normalised = (points, w, h = w) => points.map((p) => ({ x: p.x / w, y: p.y / h }));
+
+test('a tap never changes more than a twentieth of the picture', () => {
   const img = goldDisc();
-  const stroke = cutter.beginSmartStroke(img, 0.5, 0.5);
+  const cap = 200 * 200 * cutter.TAP_MAX_SHARE;
+  const empty = new Uint8Array(200 * 200);
 
-  const sizes = [6, 14, 24, 34].map((reach) => count(stroke.regionAt(reach)));
-  for (let i = 1; i < sizes.length; i++) assert.ok(sizes[i] > sizes[i - 1], `sizes ${sizes}`);
+  // The disc is 15% of the picture: a tap on it adds a bite, not the disc
+  const bite = cutter.smartAddRegionAt(img, empty, 0.5, 0.5);
+  assert.ok(bite.added > 300 && bite.added <= cap, `added ${bite.added}`);
+  assert.ok(bite.mask[at(100, 100)] >= 128);
+  assert.ok(farthestFrom(bite.mask, 200, 100, 100) <= 46, 'the bite left the disc');
 
-  // Through matching material the region reaches about as far as the finger has gone
-  const near = stroke.regionAt(20);
-  assert.ok(count(near) > 0.6 * Math.PI * 20 * 20 && count(near) < 1.3 * Math.PI * 20 * 20, `area ${count(near)}`);
-  assert.ok(farthestFrom(near, 200, 100, 100) <= 24);
+  // A tap beside the bite adds the next one
+  const more = cutter.smartAddRegionAt(img, bite.mask, 0.5, 70 / 200);
+  assert.ok(more.added > 100 && more.added <= cap, `then added ${more.added}`);
 
-  // Dragging well past the rim fills the disc and stays inside it
-  const past = stroke.regionAt(80);
-  assert.ok(count(past) > 0.9 * Math.PI * 44 * 44, `area ${count(past)}`);
-  assert.ok(farthestFrom(past, 200, 100, 100) <= 46, `leaked to ${farthestFrom(past, 200, 100, 100)}`);
-
-  // Coming back shrinks it again
-  assert.equal(count(stroke.regionAt(14)), sizes[1]);
+  // Removing is held to the same limit, and so is a tap on the open table
+  const whole = cutter.segmentSubject(img, 0.5, 0.5).mask;
+  assert.ok(count(whole) > 5400, `the pointed-at disc is ${count(whole)}`);
+  const cut = cutter.smartRemoveRegionAt(img, whole, 0.5, 0.5);
+  assert.ok(cut.removed > 300 && cut.removed <= cap, `removed ${cut.removed}`);
+  assert.equal(count(cut.mask), count(whole) - cut.removed);
+  const table = cutter.smartAddRegionAt(img, empty, 0.1, 0.1);
+  assert.ok(table.added <= cap, `added ${table.added} of table`);
 });
 
-test('a soft, anti-aliased edge holds the drag just as a hard one does, and the region reaches it', () => {
-  // The same gold disc, with its rim blended into the table over three pixels
+test('a tap takes a small part whole and stops at its edge', () => {
+  const img = scene(200, 200, SLATE).disc(100, 100, 14, GOLD).rect(150, 92, 190, 108, BLUE).noise(3, 12).img;
+  const res = cutter.smartAddRegionAt(img, new Uint8Array(200 * 200), 0.5, 0.5);
+  const area = Math.PI * 14 * 14;
+  assert.equal(res.whole, true);
+  assert.ok(res.added > 0.85 * area && res.added < 1.2 * area, `added ${res.added} of ${Math.round(area)}`);
+  assert.ok(farthestFrom(res.mask, 200, 100, 100) <= 16);
+});
+
+test('a slide selects what the finger passes over, not everything around where it began', () => {
+  const img = goldDisc();
+  const stroke = cutter.beginSmartStroke(img, 70 / 200, 0.5);
+  for (let x = 74; x <= 130; x += 4) stroke.moveTo(x / 200, 0.5);
+  const region = stroke.region();
+
+  for (const x of [72, 100, 128]) assert.ok(region[at(x, 100)] >= 128, `missed the path at x=${x}`);
+  assert.ok(region[at(100, 124)] < 128 && region[at(100, 76)] < 128, 'spread sideways off the path');
+  assert.ok(count(region) > 500 && count(region) < 1900, `area ${count(region)}`);
+  for (let i = 0; i < region.length; i++) {
+    if (region[i] >= 128) assert.ok(Math.abs(Math.floor(i / 200) - 100) <= 13, `row ${Math.floor(i / 200)}`);
+  }
+});
+
+test('an edge beside the finger holds the slide, soft or hard', () => {
+  // A gold disc with its rim blended into the table over three pixels
   const s = scene(200, 200, SLATE);
   for (let y = 40; y < 160; y++) {
     for (let x = 40; x < 160; x++) {
@@ -183,49 +223,174 @@ test('a soft, anti-aliased edge holds the drag just as a hard one does, and the 
   }
   const img = s.noise(3, 11).img;
 
-  // Start 14 pixels inside the rim and drag 60 pixels past it
-  const stroke = cutter.beginSmartStroke(img, 130 / 200, 0.5);
-  const reached = stroke.regionAt(74);
-  assert.ok(farthestFrom(reached, 200, 100, 100) <= 47, `leaked to ${farthestFrom(reached, 200, 100, 100)}`);
-  assert.ok(reached[100 * 200 + 141] >= 128, 'stops short of the rim');
+  // Down the inside of the rim, six pixels from it
+  const stroke = cutter.beginSmartStroke(img, 138 / 200, 88 / 200);
+  for (let y = 90; y <= 112; y += 2) stroke.moveTo(138 / 200, y / 200);
+  const region = stroke.region();
+  assert.ok(region[at(138, 100)] >= 128);
+  assert.ok(farthestFrom(region, 200, 100, 100) <= 47, `leaked to ${farthestFrom(region, 200, 100, 100)}`);
+  assert.ok(region[at(142, 100)] >= 128, 'stops short of the rim');
 });
 
-test('a drag that starts on the selection takes pixels away, and later adds leave that gap alone', () => {
+test('a slide that starts on the selection takes pixels away, and later adds leave that gap alone', () => {
   const img = scene(200, 200, SLATE)
     .disc(100, 100, 44, GOLD)
-    .rect(150, 92, 190, 108, [70, 150, 190])
+    .rect(150, 92, 190, 108, BLUE)
     .noise(3, 8).img;
   const whole = cutter.segmentSubject(img, 0.5, 0.5).mask;
   const before = count(whole);
-  assert.ok(whole[100 * 200 + 100] >= 128);
+  assert.ok(whole[at(100, 100)] >= 128);
 
-  const bite = cutter.beginSmartStroke(img, 0.5, 0.5).regionAt(16);
-  const cut = cutter.applyRegion(whole, bite, false);
-  assert.ok(cut.changed > 400 && cut.changed < 1100, `removed ${cut.changed}`);
+  const stroke = cutter.beginSmartStroke(img, 0.5, 0.5);
+  for (let x = 104; x <= 120; x += 4) stroke.moveTo(x / 200, 0.5);
+  const cut = cutter.applyRegion(whole, stroke.region(), false);
+  assert.ok(cut.changed > 200 && cut.changed < 1100, `removed ${cut.changed}`);
   assert.equal(count(cut.mask), before - cut.changed);
-  assert.ok(cut.mask[100 * 200 + 100] < 128, 'the middle is gone');
-  assert.ok(cut.mask[100 * 200 + 135] >= 128, 'the rim is kept');
+  assert.ok(cut.mask[at(100, 100)] < 128, 'the middle is gone');
+  assert.ok(cut.mask[at(138, 100)] >= 128, 'the rim is kept');
 
   // Tap the blue tab to add it: the hole in the gold must not fill back in
   const added = cutter.smartAddRegionAt(img, cut.mask, 170 / 200, 100 / 200);
   assert.ok(added.added > 300, `added ${added.added}`);
-  assert.ok(added.mask[100 * 200 + 170] >= 128);
-  assert.ok(added.mask[100 * 200 + 100] < 128, 'the hole was filled back in');
+  assert.ok(added.mask[at(170, 100)] >= 128);
+  assert.ok(added.mask[at(100, 100)] < 128, 'the hole was filled back in');
 });
 
-test('tapping a selected part removes it', () => {
+test('tapping a selected part removes it and leaves the rest', () => {
   const img = scene(200, 200, SLATE)
-    .disc(70, 100, 34, GOLD)
-    .rect(120, 70, 170, 130, [70, 150, 190])
+    .disc(70, 100, 20, GOLD)
+    .rect(120, 85, 150, 115, BLUE)
     .noise(3, 9).img;
   let mask = cutter.segmentSubject(img, 0.35, 0.5).mask;
-  mask = cutter.smartAddRegionAt(img, mask, 145 / 200, 100 / 200).mask;
-  assert.ok(mask[100 * 200 + 70] >= 128 && mask[100 * 200 + 145] >= 128);
+  mask = cutter.smartAddRegionAt(img, mask, 135 / 200, 100 / 200).mask;
+  assert.ok(mask[at(70, 100)] >= 128 && mask[at(135, 100)] >= 128);
 
-  const res = cutter.smartRemoveRegionAt(img, mask, 145 / 200, 100 / 200);
-  assert.ok(res.ok && res.removed > 2000, `removed ${res.removed}`);
-  assert.ok(res.mask[100 * 200 + 145] < 128, 'the tapped part is gone');
-  assert.ok(res.mask[100 * 200 + 70] >= 128, 'the other part stays');
+  const res = cutter.smartRemoveRegionAt(img, mask, 135 / 200, 100 / 200);
+  assert.ok(res.ok && res.removed > 700 && res.removed <= 2000, `removed ${res.removed}`);
+  assert.ok(res.mask[at(135, 100)] < 128, 'the tapped part is gone');
+  assert.ok(res.mask[at(70, 100)] >= 128, 'the other part stays');
+});
+
+test('a ring is told from a line, a scrub, a hook and a dot', () => {
+  const ring = cutter.closedLoop(ringOf(100, 100, 60), 24);
+  assert.ok(ring && ring.length > 40, 'a full circle');
+  assert.ok(cutter.closedLoop(ringOf(100, 100, 70, 30), 24), 'a squashed ring');
+
+  // Ends that do not quite meet, and a tail that runs past the start
+  assert.ok(cutter.closedLoop(ringOf(100, 100, 60, 60, 0.95), 24), 'nearly closed');
+  const overshot = ringOf(100, 100, 60, 60, 1.2);
+  const trimmed = cutter.closedLoop(overshot, 24);
+  assert.ok(trimmed && trimmed.length < overshot.length, 'overshoot not trimmed');
+
+  const line = Array.from({ length: 40 }, (_, i) => ({ x: 20 + i * 4, y: 60 + i }));
+  assert.equal(cutter.closedLoop(line, 24), null, 'a line');
+  const scrub = Array.from({ length: 60 }, (_, i) => ({ x: 100 + 50 * Math.sin(i / 4), y: 100 + (i % 3) }));
+  assert.equal(cutter.closedLoop(scrub, 24), null, 'a scrub back and forth');
+  assert.equal(cutter.closedLoop(ringOf(100, 100, 60, 60, 0.7), 24), null, 'a hook');
+  assert.equal(cutter.closedLoop(ringOf(100, 100, 6), 24), null, 'a dot');
+});
+
+// A black battery lying on a table: glossy body with a pale reflection along it and printing on the
+// label, a copper end, and a soft shadow underneath. `clutter` puts other dark things at the frame
+// edge, which is what used to make the black body pass for background.
+function battery(table, clutter, seed) {
+  const w = 200, h = 200;
+  const s = scene(w, h, table);
+  const truth = new Uint8Array(w * h);
+  const data = s.img.data;
+  const put = (x, y, c, isBattery) => {
+    const p = (y * w + x) * 4;
+    data[p] = c[0]; data[p + 1] = c[1]; data[p + 2] = c[2];
+    if (isBattery) truth[y * w + x] = 1;
+  };
+  // Grain in the table, and a little fall-off across it
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const g = 1 + 0.12 * Math.sin(y * 0.7 + Math.sin(x * 0.05) * 3) - 0.1 * (x + y) / (w + h);
+      put(x, y, table.map((v) => v * g));
+    }
+  }
+  if (clutter) s.rect(20, 0, 150, 26, [22, 22, 26]).rect(0, 150, 14, 200, [30, 28, 30]);
+  for (let y = 112; y < 120; y++) {
+    for (let x = 58; x < 160; x++) {
+      const p = (y * w + x) * 4, k = 0.72 + 0.035 * (y - 112);
+      put(x, y, [data[p] * k, data[p + 1] * k, data[p + 2] * k]);
+    }
+  }
+  for (let y = 86; y < 114; y++) {
+    const sheen = Math.exp(-(((y - 86) / 28 - 0.3) ** 2) / 0.03);
+    for (let x = 56; x < 142; x++) put(x, y, [20 + 24 * sheen, 20 + 24 * sheen, 24 + 24 * sheen], true);
+    for (let x = 142; x < 160; x++) put(x, y, [186, 108, 58].map((v) => v * (0.7 + 0.5 * sheen)), true);
+  }
+  for (let y = 94; y < 106; y++) for (let x = 160; x < 164; x++) put(x, y, [170, 172, 176], true);
+  for (let x = 62; x < 150; x++) { put(x, 92, [215, 215, 220], true); put(x, 93, [235, 235, 238], true); }
+  for (let x = 70; x < 128; x += 5) {
+    for (let y = 100; y < 107; y++) { put(x, y, [230, 228, 220], true); put(x + 1, y, [230, 228, 220], true); }
+  }
+  s.noise(5, seed);
+  return { img: s.img, truth };
+}
+
+function graded(mask, truth) {
+  let hit = 0, spill = 0, total = 0;
+  for (let i = 0; i < truth.length; i++) {
+    const on = mask[i] >= 128;
+    if (truth[i]) { total++; if (on) hit++; } else if (on) spill++;
+  }
+  return { hit: hit / total, spill: spill / total };
+}
+
+const LIGHT_TABLE = [205, 196, 180];
+const DARK_WOOD = [96, 72, 52];
+
+test('tapping a black battery picks the battery, even with other dark things at the frame edge', () => {
+  for (const [name, table, clutter] of [
+    ['light table', LIGHT_TABLE, false],
+    ['light table, dark clutter', LIGHT_TABLE, true],
+    ['dark wood', DARK_WOOD, false],
+    ['dark wood, dark clutter', DARK_WOOD, true]
+  ]) {
+    const { img, truth } = battery(table, clutter, 5);
+    const seg = cutter.segmentSubject(img, 100 / 200, 97 / 200);
+    const got = graded(seg.mask, truth);
+    assert.ok(seg.ok, name);
+    assert.ok(got.hit >= 0.85, `${name}: only ${got.hit.toFixed(2)} of the battery`);
+    assert.ok(got.spill <= 0.1, `${name}: spilled ${got.spill.toFixed(2)}`);
+  }
+});
+
+test('circling a black battery finds the battery inside the ring', () => {
+  for (const [name, table] of [['light table', LIGHT_TABLE], ['dark wood', DARK_WOOD]]) {
+    const { img, truth } = battery(table, true, 6);
+    const loop = normalised(ringOf(110, 100, 64, 30), 200);
+    const res = cutter.objectInLoop(img, loop);
+    const got = graded(res.mask, truth);
+    assert.equal(res.found, true, name);
+    assert.ok(got.hit >= 0.85, `${name}: only ${got.hit.toFixed(2)} of the battery`);
+    assert.ok(got.spill <= 0.15, `${name}: spilled ${got.spill.toFixed(2)}`);
+
+    // The same ring through the app's entry point
+    const seg = cutter.segmentSubject(img, 0.55, 0.5, { loop });
+    assert.ok(seg.ok && graded(seg.mask, truth).hit >= 0.85, `${name}: segmentSubject with a ring`);
+  }
+});
+
+test('a ring round one of two objects takes that one and nothing of the other', () => {
+  const img = cardAndCoin(6);
+  const res = cutter.objectInLoop(img, normalised(ringOf(118, 80, 33), 160));
+  const coin = Math.PI * 24 * 24;
+  assert.equal(res.found, true);
+  assert.ok(count(res.mask) > 0.85 * coin && count(res.mask) < 1.15 * coin, `took ${count(res.mask)} of ${Math.round(coin)}`);
+  assert.ok(farthestFrom(res.mask, 160, 118, 80) <= 27);
+  for (let y = 45; y < 115; y++) assert.ok(res.mask[y * 160 + 60] < 128, 'took some of the card');
+});
+
+test('a ring round nothing in particular takes the circled area', () => {
+  const img = scene(200, 200, SLATE).noise(3, 13).img;
+  const res = cutter.objectInLoop(img, normalised(ringOf(100, 100, 40), 200));
+  const area = Math.PI * 40 * 40;
+  assert.equal(res.found, false);
+  assert.ok(count(res.mask) > 0.8 * area && count(res.mask) < 1.25 * area, `took ${count(res.mask)}`);
 });
 
 function dimmed(img, gain) {
