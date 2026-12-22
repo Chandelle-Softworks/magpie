@@ -30,6 +30,8 @@ final class Updates {
     private static final long PERIOD = 6 * 60 * 60 * 1000L;
     private static final int JOB = 1;
     private static final Object INSTALL_LOCK = new Object();
+    /** The session of the newest install in this process, so results of replaced ones are ignored. */
+    static volatile int latestSession = -1;
 
     static SharedPreferences state(Context c) {
         return c.getSharedPreferences("updates", Context.MODE_PRIVATE);
@@ -91,7 +93,7 @@ final class Updates {
     }
 
     /** Streams the package into an install session and commits it once it matches the release record. */
-    static void install(Context context, Release r) throws Exception {
+    static void install(Context context, Release r, boolean background) throws Exception {
         synchronized (INSTALL_LOCK) {
             PackageInstaller installer = context.getPackageManager().getPackageInstaller();
             // Drop sessions left over from earlier attempts.
@@ -106,6 +108,7 @@ final class Updates {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
             }
             int id = installer.createSession(params);
+            latestSession = id;
             PackageInstaller.Session session = installer.openSession(id);
             boolean committed = false;
             HttpURLConnection c = null;
@@ -128,6 +131,8 @@ final class Updates {
                 if (total != r.length || (!r.digest.isEmpty() && !r.digest.equals(digest.toString()))) {
                     throw new IOException("Update download differs from the release");
                 }
+                // Installing closes the app. It may have been opened while this was downloading.
+                if (background && MainActivity.inUse()) return;
                 Intent result = new Intent(context, UpdateReceiver.class).putExtra("version", r.name);
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT
                         | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);

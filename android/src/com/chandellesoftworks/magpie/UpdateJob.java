@@ -14,16 +14,16 @@ import android.util.Log;
 public final class UpdateJob extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
-        if (Build.VERSION.SDK_INT < 31 || MainActivity.front != null
+        if (Build.VERSION.SDK_INT < 31 || MainActivity.inUse()
                 || !getPackageManager().canRequestPackageInstalls()) {
             return false;
         }
         new Thread(() -> {
             try {
                 Release r = Updates.check(this);
-                if (r != null && MainActivity.front == null
+                if (r != null && !MainActivity.inUse()
                         && !r.name.equals(Updates.state(this).getString("needsPrompt", ""))) {
-                    Updates.install(this, r);
+                    Updates.install(this, r, true);
                 }
             } catch (Exception e) {
                 Log.w("Magpie", "Background update failed", e);

@@ -49,7 +49,8 @@ public class MainActivity extends Activity {
     static volatile MainActivity front;
     /** The latest live activity, so an install started here still hears back under Android's prompt. */
     static volatile MainActivity current;
-    volatile boolean updateRequested;
+    /** Set while a picker or permission screen opened from here covers the activity. */
+    private volatile boolean awaitingResult;
     private volatile Release update;
     private volatile String updateStatus = "";
 
@@ -113,6 +114,7 @@ public class MainActivity extends Activity {
                     }
                     if (wantsCamera && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         pendingWebPermission = request;
+                        awaitingResult = true;
                         requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
                     } else {
                         request.grant(request.getResources());
@@ -125,9 +127,22 @@ public class MainActivity extends Activity {
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
+    /** On screen, or waiting on a picker it opened: installing now would interrupt the user. */
+    static boolean inUse() {
+        MainActivity activity = current;
+        return front != null || (activity != null && activity.awaitingResult);
+    }
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        awaitingResult = requestCode >= 0;
+        super.startActivityForResult(intent, requestCode, options);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        awaitingResult = false;
         front = this;
         checkForUpdate();
     }
@@ -159,21 +174,21 @@ public class MainActivity extends Activity {
     private void showUpdate() {
         runOnUiThread(() -> {
             Release r = update;
-            if (webView == null || !pageLoaded || r == null) return;
+            if (webView == null || !pageLoaded) return;
+            String version = r == null ? "null" : JSONObject.quote(r.name);
             webView.evaluateJavascript("window.MagpieUpdate && window.MagpieUpdate("
-                    + JSONObject.quote(r.name) + ", " + JSONObject.quote(updateStatus) + ");", null);
+                    + version + ", " + JSONObject.quote(updateStatus) + ");", null);
         });
     }
 
     private void installUpdate() {
         Release r = update;
         if (r == null || "downloading".equals(updateStatus)) return;
-        updateRequested = true;
         updateStatus = "downloading";
         showUpdate();
         new Thread(() -> {
             try {
-                Updates.install(this, r);
+                Updates.install(this, r, false);
                 // Handed to Android. The button is usable again if its prompt is dismissed.
                 updateStatus = "";
                 showUpdate();
