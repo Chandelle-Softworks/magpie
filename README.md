@@ -20,6 +20,10 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
   - `ACTION_SEND` (`image/*`) share receiver so you can share any photo or screenshot from any Android app directly into Magpie
   - Native camera permission & file picker integration
   - Cloud backup: OneDrive through a Microsoft sign-in in the browser (the backup lives in OneDrive's `Apps/Magpie` folder, the only folder Magpie can reach), Google Drive and other storage apps through Android's file picker
+  - **The magpie over other apps** (Settings → *Your magpie* → **Send her out**): she perches on top of whatever you are looking at. Tap her and she grabs the shiniest thing on screen; tap her while she carries it and she drops it, always, and it is not saved. While you scroll she also swoops by herself (switch it off with *Swoop by herself while you scroll*). Drag her to move her, or onto **Home** to call her back.
+    - She learns from what you keep, throw out and make her drop, but only listens while she is fed. Hungry, she still drops things when told, learns nothing from it, and now and then fetches something you flung out back into the nest. What she has learned goes into exports and cloud backups.
+    - She sees the screen through Android's screen sharing, so Android asks every time she is sent out, and again after a phone lock on recent versions. Everything happens on the phone; only the thing she took and the photo around it are saved. The image model is described in [`android/brain/README.md`](android/brain/README.md).
+    - An APK installed from a file may show the "display over other apps" switch greyed out: open Magpie's App info, ⋮, **Allow restricted settings**.
   - Native Android Share Sheet bridge for `"Fine."` sticker sharing and `.magpie.json` backups
   - Reproducible build script (`android/build-apk.sh`)
 - **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.

@@ -70,6 +70,11 @@
     return dists;
   }
 
+  // The scene's middle brightness, and its white point (floored, so a dark scene is not stretched)
+  function sceneOf({ Vs }) {
+    return { mid: quantileOf(Vs, 0.5), ref: Math.max(0.55, Math.min(1, quantileOf(Vs, 0.99))) };
+  }
+
   // Quantile of a float buffer from an even sample, so one stray pixel cannot move it
   function quantileOf(values, q, maxSamples = 4096) {
     const step = Math.max(1, Math.floor(values.length / maxSamples));
@@ -403,30 +408,18 @@
     const w = imageData.width;
     const h = imageData.height;
     const bufs = labBuffersFor(imageData);
-    const { Ls, As, Bs, Vs } = bufs;
+    const { Ls, As, Bs } = bufs;
     const dists = borderDistsFor(imageData, bufs);
-    // The scene's middle brightness, and its white point (floored, so a dark scene is not stretched)
-    const scene = { mid: quantileOf(Vs, 0.5), ref: Math.max(0.55, Math.min(1, quantileOf(Vs, 0.99))) };
+    const scene = sceneOf(bufs);
     // A high percentile instead of the single farthest pixel, which changes with every frame of noise
     const maxDist = quantileOf(dists, 0.995);
 
     let mask = new Uint8Array(w * h);
     let shine = 0;
 
-    const shineOfMask = (m) => {
-      const comp = [];
-      for (let i = 0; i < m.length; i++) if (m[i] >= 128) comp.push(i);
-      if (!comp.length) return 0;
-      // The filled mask can take in a dark hole (a mug's handle gap): lift it to the object's own
-      // lower tone before looking for highlights around it
-      const tones = new Float32Array(comp.length);
-      for (let i = 0; i < comp.length; i++) tones[i] = Vs[comp[i]];
-      return scoreComponentShininess(comp, bufs, localBrightness(Vs, m, w, h, quantileOf(tones, 0.25)), scene);
-    };
-
     if (opts && opts.loop) {
       mask = objectInLoop(imageData, opts.loop).mask;
-      shine = shineOfMask(mask);
+      shine = shineOf(imageData, mask);
     } else if (tapNormX != null && tapNormY != null) {
       const smoothRadius = Math.max(1, Math.round(w / 220));
       // First the way a circled object is found: by what surrounds it. That takes the whole object,
@@ -541,7 +534,7 @@
           }
         }
       }
-      shine = shineOfMask(mask);
+      shine = shineOf(imageData, mask);
     } else {
       if (maxDist < 0.045) {
         return { ok: false, reason: 'nothing_shiny', mask, cx: 0.5, cy: 0.5, isShiny: false, shine: 0 };
@@ -565,6 +558,97 @@
     }
 
     return { ok: true, mask, coverage: ratio, bbox: stats.bbox, cx: stats.cx, cy: stats.cy, isShiny: shine >= 0.5, shine };
+  }
+
+  // How shiny the masked part of a picture is
+  function shineOf(imageData, mask) {
+    const w = imageData.width, h = imageData.height;
+    const bufs = labBuffersFor(imageData), { Vs } = bufs;
+    const comp = [];
+    for (let i = 0; i < mask.length; i++) if (mask[i] >= 128) comp.push(i);
+    if (!comp.length) return 0;
+    // The filled mask can take in a dark hole (a mug's handle gap): lift it to the object's own
+    // lower tone before looking for highlights around it
+    const tones = new Float32Array(comp.length);
+    for (let i = 0; i < comp.length; i++) tones[i] = Vs[comp[i]];
+    return scoreComponentShininess(comp, bufs, localBrightness(Vs, mask, w, h, quantileOf(tones, 0.25)), sceneOf(bufs));
+  }
+
+  function groundThreshold(dists) { return Math.max(0.068, Math.min(0.165, quantileOf(dists, 0.995) * 0.31)); }
+
+  // How much of a cutout looks just like the edge of the picture, 0 to 1. Near 1 it is a piece of
+  // background, such as the inside of a necklace, not a thing.
+  function groundShare(imageData, mask) {
+    const dists = borderDistsFor(imageData, labBuffersFor(imageData)), thresh = groundThreshold(dists);
+    let part = 0, ground = 0;
+    for (let i = 0; i < mask.length; i++) if (mask[i] >= 128) { part++; if (dists[i] < thresh) ground++; }
+    return part ? ground / part : 1;
+  }
+
+  // Auto detection takes what differs from the frame edge, which on a real photo is often only the
+  // brightest part of a thing. Look again by outline from inside that part, and take the larger piece
+  // when it holds the first one and did not just add background. seg = a result of segmentSubject.
+  function wholeOf(imageData, seg) {
+    if (!seg.ok) return seg;
+    const w = imageData.width, h = imageData.height, n = w * h;
+    let at = -1, near = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (seg.mask[i] < 128) continue;
+      const x = i % w, d = Math.hypot(x - seg.cx * w, (i - x) / w - seg.cy * h);
+      if (d < near) { near = d; at = i; }
+    }
+    const x = at % w, whole = segmentSubject(imageData, x / w, (at - x) / w / h);
+    if (!whole.ok || whole.coverage > 0.6) return seg;
+    const dists = borderDistsFor(imageData, labBuffersFor(imageData));
+    const thresh = groundThreshold(dists);
+    let part = 0, held = 0, added = 0, ground = 0;
+    for (let i = 0; i < n; i++) {
+      const was = seg.mask[i] >= 128, is = whole.mask[i] >= 128;
+      if (was) part++;
+      if (was && is) held++;
+      if (is && !was) { added++; if (dists[i] < thresh) ground++; }
+    }
+    return held >= part * 0.7 && ground <= added * 0.5 ? whole : seg;
+  }
+
+  // Where a picture glints: small spots much brighter than what is round them, thickest first.
+  // For finding shiny things in a busy photo, where nothing stands out from the frame edge.
+  function glintSpots(imageData, max = 3) {
+    const w = imageData.width, h = imageData.height, n = w * h, side = Math.min(w, h);
+    const { Vs } = labBuffersFor(imageData);
+    const blur = (src, r) => {
+      const W = w + 1, sums = new Float64Array(W * (h + 1)), out = new Float32Array(n);
+      for (let y = 0; y < h; y++) {
+        let row = 0;
+        for (let x = 0; x < w; x++) { row += src[y * w + x]; sums[(y + 1) * W + x + 1] = sums[y * W + x + 1] + row; }
+      }
+      for (let y = 0; y < h; y++) {
+        const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+        for (let x = 0; x < w; x++) {
+          const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+          out[y * w + x] = (sums[y1 * W + x1] - sums[y0 * W + x1] - sums[y1 * W + x0] + sums[y0 * W + x0]) / ((x1 - x0) * (y1 - y0));
+        }
+      }
+      return out;
+    };
+    const around = blur(Vs, Math.max(2, Math.round(side / 16)));
+    const glints = new Float32Array(n);
+    for (let i = 0; i < n; i++) if (Vs[i] > 0.7 && Vs[i] - around[i] > 0.2) glints[i] = Vs[i] - around[i];
+    const thick = blur(glints, Math.max(2, Math.round(side / 14)));
+    const spots = [];
+    while (spots.length < max) {
+      let best = -1, most = 0.006;
+      for (let i = 0; i < n; i++) {
+        if (thick[i] <= most) continue;
+        const x = i % w, y = (i - x) / w;
+        if (spots.some((s) => Math.hypot(s.x - x, s.y - y) < side * 0.22)) continue;
+        most = thick[i];
+        best = i;
+      }
+      if (best < 0) break;
+      spots.push({ x: best % w, y: (best - (best % w)) / w });
+    }
+    return spots.map((s) => ({ x: s.x / w, y: s.y / h }));
   }
 
   // Fill only the small holes in a mask: specks the growth skipped, not a ring's whole middle
@@ -1756,6 +1840,10 @@
   global.MagpieCutter = {
     fitCanvas,
     segmentSubject,
+    shineOf,
+    wholeOf,
+    groundShare,
+    glintSpots,
     smartAddRegionAt,
     smartRemoveRegionAt,
     beginSmartStroke,

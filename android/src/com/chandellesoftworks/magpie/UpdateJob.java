@@ -9,7 +9,7 @@ import android.util.Log;
  * Background check every six hours. Installs by itself where Android allows an app to update
  * itself without a prompt (Android 12 and later, once the owner has allowed Magpie to install
  * apps). Otherwise the app offers the update the next time it is opened. Waits while Magpie is
- * on screen, because installing closes the app.
+ * on screen or out over other apps, because installing closes the app.
  */
 public final class UpdateJob extends JobService {
     @Override

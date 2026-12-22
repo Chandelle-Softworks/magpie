@@ -1,0 +1,69 @@
+// What the perched magpie's eyes tell her about a picture. A small image model (TinyCLIP, see
+// android/brain/README.md) turns a picture into 512 numbers that say what it is of. Pictures of alike
+// things get alike numbers, so the same numbers tell shiny from dull and carry her taste.
+// It runs on the phone. Nothing is sent anywhere.
+(function (global) {
+  'use strict';
+
+  const SIDE = 224;
+  const MEAN = [0.48145466, 0.4578275, 0.40821073];
+  const SPREAD = [0.26862954, 0.26130258, 0.27577711];
+  const SHARPNESS = 100;       // how the model itself weighs likeness to words
+  let run = null;
+  let words = null;
+
+  const floats = (base64) => {
+    const raw = atob(base64), bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new Float32Array(bytes.buffer);
+  };
+
+  // model = async (Float32Array 1x3x224x224) => Float32Array(512); shinyWords = MagpieShinyWords
+  function use(model, shinyWords) {
+    run = model;
+    words = { size: shinyWords.size, shiny: floats(shinyWords.shiny), dull: floats(shinyWords.dull) };
+  }
+
+  // Any picture, squeezed to the square the model wants
+  function input(img) {
+    const { width: w, height: h, data } = img, n = SIDE * SIDE, out = new Float32Array(n * 3);
+    for (let y = 0; y < SIDE; y++) {
+      const sy = Math.max(0, Math.min(h - 1, ((y + 0.5) * h) / SIDE - 0.5)), y0 = Math.floor(sy), y1 = Math.min(h - 1, y0 + 1), fy = sy - y0;
+      for (let x = 0; x < SIDE; x++) {
+        const sx = Math.max(0, Math.min(w - 1, ((x + 0.5) * w) / SIDE - 0.5)), x0 = Math.floor(sx), x1 = Math.min(w - 1, x0 + 1), fx = sx - x0;
+        const a = (y0 * w + x0) * 4, b = (y0 * w + x1) * 4, c = (y1 * w + x0) * 4, d = (y1 * w + x1) * 4;
+        for (let k = 0; k < 3; k++) {
+          const v = (data[a + k] * (1 - fx) + data[b + k] * fx) * (1 - fy) + (data[c + k] * (1 - fx) + data[d + k] * fx) * fy;
+          out[n * k + y * SIDE + x] = (v / 255 - MEAN[k]) / SPREAD[k];
+        }
+      }
+    }
+    return out;
+  }
+
+  // How far a picture is towards the shiny words (above 0) or the dull ones (below 0)
+  function shininess(v) {
+    const side = (list) => {
+      let sum = 0;
+      for (let i = 0; i < list.length; i += words.size) {
+        let dot = 0;
+        for (let j = 0; j < words.size; j++) dot += list[i + j] * v[j];
+        sum += Math.exp(SHARPNESS * dot);
+      }
+      return sum;
+    };
+    return Math.log(side(words.shiny) / side(words.dull));
+  }
+
+  // A picture as she sees it: { s: how shiny, v: what it is of }
+  async function see(img) {
+    const raw = await run(input(img));
+    let len = 0;
+    for (const x of raw) len += x * x;
+    len = Math.sqrt(len) || 1;
+    const v = Float32Array.from(raw, (x) => x / len);
+    return { s: Math.round(shininess(v) * 100) / 100, v };
+  }
+
+  global.MagpieBrain = { use, input, see, ready: () => Boolean(run), SIDE };
+})(typeof window !== 'undefined' ? window : globalThis);
