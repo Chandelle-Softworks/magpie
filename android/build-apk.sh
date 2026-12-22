@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-VERSION="${MAGPIE_VERSION:-0.8.0}"
+VERSION="${MAGPIE_VERSION:-0.9.0}"
 
 # Pick installed build-tools & platform (prefer 34, fall back to latest installed)
 BT="$(ls -d "$ANDROID_HOME/build-tools/34."* "$ANDROID_HOME/build-tools/"* 2>/dev/null | tail -n 1)"
