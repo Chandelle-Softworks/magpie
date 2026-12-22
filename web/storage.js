@@ -29,7 +29,7 @@
       const transaction = db.transaction(storeName, mode);
       const store = transaction.objectStore(storeName);
       const result = fn(store);
-      transaction.oncomplete = () => resolve(result && result.result !== undefined ? result.result : result);
+      transaction.oncomplete = () => resolve(result && 'result' in result ? result.result : result);
       transaction.onerror = () => reject(transaction.error);
     }));
   }
