@@ -1,0 +1,10 @@
+# Signing keys never go in the repo. The release key lives in GitHub secrets.
+*.jks
+*.keystore
+*.p12
+
+# Build outputs
+android/build/
+android/assets/www/
+android/res/mipmap-*dpi/
+dist/

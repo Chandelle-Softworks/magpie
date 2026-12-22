@@ -36,7 +36,19 @@ jobs:
           java-version: '17'
       - name: Install SVG renderer for Android icons
         run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
+      - name: Restore release signing key
+        env:
+          MAGPIE_KEYSTORE_BASE64: ${{ secrets.MAGPIE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$MAGPIE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$MAGPIE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/magpie-release.jks"
+            echo "MAGPIE_KEYSTORE=$RUNNER_TEMP/magpie-release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::MAGPIE_KEYSTORE_BASE64 is not set, so this APK gets a dev key and cannot update a released install."
+          fi
       - name: Build Android APK
+        env:
+          MAGPIE_KEYSTORE_PASSWORD: ${{ secrets.MAGPIE_KEYSTORE_PASSWORD }}
         run: bash android/build-apk.sh
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

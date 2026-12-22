@@ -67,23 +67,46 @@ javac --release 11 \
 (cd "$ROOT/android/build/dex" && zip -q -u "$ROOT/android/build/magpie-unaligned.apk" classes.dex)
 "$BT/zipalign" -f -p 4 "$ROOT/android/build/magpie-unaligned.apk" "$ROOT/android/build/magpie-aligned.apk"
 
-KEYSTORE="$ROOT/android/magpie-release.jks"
-if [ ! -f "$KEYSTORE" ]; then
-  keytool -genkeypair -v \
-    -keystore "$KEYSTORE" \
-    -alias magpie-release \
-    -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass magpie2026 -keypass magpie2026 \
-    -dname "CN=Chandelle Softworks, OU=Magpie, O=Chandelle Softworks, L=Stuarts Draft, ST=VA, C=US"
+# Signing. Android installs an update over an existing app only when both are
+# signed with the same key, so every release must use the one permanent Magpie
+# release key. It is not in the repo: CI restores it from the GitHub secrets
+# MAGPIE_KEYSTORE_BASE64 and MAGPIE_KEYSTORE_PASSWORD (see README, "Signing").
+KEYSTORE="${MAGPIE_KEYSTORE:-$ROOT/android/magpie-release.jks}"
+KEY_ALIAS="${MAGPIE_KEY_ALIAS:-magpie-release}"
+
+if [ -f "$KEYSTORE" ] && [ -n "${MAGPIE_KEYSTORE_PASSWORD:-}" ]; then
+  echo "Signing with the Magpie release key ($KEYSTORE)"
+elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+  echo "ERROR: release key missing (keystore or MAGPIE_KEYSTORE_PASSWORD)." >&2
+  echo "A release signed with any other key cannot update installed copies of Magpie." >&2
+  exit 1
+else
+  # No release key here (a fork, or a local build without the password):
+  # sign with a throwaway dev key so the APK still installs on a clean device.
+  echo "WARNING: release key not available, signing with a local dev key." >&2
+  echo "WARNING: this APK cannot update a released install of Magpie." >&2
+  KEYSTORE="$ROOT/android/build/magpie-dev.jks"
+  KEY_ALIAS="magpie-dev"
+  export MAGPIE_KEYSTORE_PASSWORD="magpie-dev"
+  if [ ! -f "$KEYSTORE" ]; then
+    keytool -genkeypair \
+      -keystore "$KEYSTORE" -storetype PKCS12 \
+      -alias "$KEY_ALIAS" \
+      -keyalg RSA -keysize 2048 -validity 10000 \
+      -storepass "$MAGPIE_KEYSTORE_PASSWORD" \
+      -dname "CN=Magpie dev build"
+  fi
 fi
 
 "$BT/apksigner" sign \
   --ks "$KEYSTORE" \
-  --ks-key-alias magpie-release \
-  --ks-pass pass:magpie2026 \
-  --key-pass pass:magpie2026 \
+  --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass env:MAGPIE_KEYSTORE_PASSWORD \
+  --key-pass env:MAGPIE_KEYSTORE_PASSWORD \
   --out "$ROOT/dist/Magpie-v${VERSION}.apk" \
   "$ROOT/android/build/magpie-aligned.apk"
 
-"$BT/apksigner" verify --verbose "$ROOT/dist/Magpie-v${VERSION}.apk"
+# Prints the signer certificate digest; for the release key the SHA-256 is
+# 737a54fa32ab72f18359f4b3642c285807a34c248aa0d6b608fea2075e9c9b2b
+"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/Magpie-v${VERSION}.apk"
 echo "Built $ROOT/dist/Magpie-v${VERSION}.apk"

@@ -35,3 +35,13 @@ With Android SDK 34 (`platforms;android-34`, `build-tools;34.0.0`) and JDK 17 in
 ```bash
 bash android/build-apk.sh
 ```
+
+#### Signing
+
+Android installs an update over an existing app only when both APKs are signed with the same key. Every release is signed with one permanent Magpie release key, so updates install in place.
+
+- The key is not in this repository. The release workflow restores it from two GitHub Actions secrets: `MAGPIE_KEYSTORE_BASE64` (the PKCS12 keystore, base64) and `MAGPIE_KEYSTORE_PASSWORD`. The alias is `magpie-release`.
+- Release certificate SHA-256: `73:7A:54:FA:32:AB:72:F1:83:59:F4:B3:64:2C:28:58:07:A3:4C:24:8A:A0:D6:B6:08:FE:A2:07:5E:9C:9B:2B`. The build prints the certificate digest of each APK so you can compare.
+- To sign a local build with the release key, put the keystore at `android/magpie-release.jks` (or set `MAGPIE_KEYSTORE`) and set `MAGPIE_KEYSTORE_PASSWORD`. Without them the script signs with a throwaway dev key, and that APK cannot update a released install. A tagged release build fails instead of falling back.
+- Raise `android:versionCode` in `android/AndroidManifest.xml` with every release. Android refuses to install a lower version code over a higher one.
+- Keep the key safe. If it is lost, everyone has to uninstall and reinstall once more.
