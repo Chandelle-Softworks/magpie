@@ -342,6 +342,7 @@
               <video id="camera-video" autoplay playsinline muted class="hidden"></video>
               <canvas id="source-canvas" class="source-canvas"></canvas>
               <canvas id="preview-canvas" class="preview-canvas" aria-hidden="true"></canvas>
+              <svg id="aim-trail" class="aim-trail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline id="aim-trail-line" points=""></polyline></svg>
               <div id="reticle" class="reticle" style="left:50%;top:50%">
                 <span class="corner tl"></span><span class="corner tr"></span>
                 <span class="corner bl"></span><span class="corner br"></span>
@@ -391,7 +392,7 @@
           </div>
 
           <div class="refine-tools">
-            <button class="tool-chip active" data-tool="tap" type="button" title="Tap a part to add it, or tap the cutout to remove a part. Drag to add or remove a little at a time.">± Tap / drag</button>
+            <button class="tool-chip active" data-tool="tap" type="button" title="Tap to add a part, or tap the cutout to remove one. Slide to add or remove what your finger passes over. Circle an object to take it whole.">± Tap / slide / circle</button>
             <button class="tool-chip" data-tool="add" type="button">+ Brush</button>
             <button class="tool-chip" data-tool="erase" type="button">− Erase</button>
             <button id="btn-refine-undo" class="tool-chip hidden" type="button">Undo</button>
@@ -478,7 +479,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.7.0 · On-device + Cloud Backup</div>
+            <div class="muted-small">Ooh, Shiny · v0.8.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 

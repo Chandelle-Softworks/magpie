@@ -48,6 +48,10 @@
     tapNormX: 0.5,
     tapNormY: 0.5,
     hasUserTap: false,
+    // A ring the finger drew round the target (normalised points), or null for a plain tap
+    targetLoop: null,
+    targetLoopGen: 0,
+    refineTrail: null,
     autoLock: null,
     autoLockGen: 0,
     pendingAutoLock: null,
@@ -520,7 +524,7 @@
   // ---- Live Capture Preview Loop ----
   function stopLivePreviewLoop() {
     if (state.previewTimer) {
-      clearInterval(state.previewTimer);
+      clearTimeout(state.previewTimer);
       state.previewTimer = null;
     }
   }
@@ -550,7 +554,9 @@
 
     if (status === 'locked') {
       if (state.hasUserTap) {
-        pill.textContent = isShiny ? '✦ Tapped shiny' : '◎ Target locked';
+        pill.textContent = state.targetLoop
+          ? (isShiny ? '✦ Circled shiny' : '◎ Circled')
+          : (isShiny ? '✦ Tapped shiny' : '◎ Target locked');
         if (!isShiny) { pill.classList.add('general'); reticle.classList.add('general'); }
       } else if (isShiny) {
         pill.textContent = '✦ Shiny lock';
@@ -560,7 +566,7 @@
         reticle.classList.add('general');
       }
     } else {
-      pill.textContent = 'Tap any object';
+      pill.textContent = 'Tap or circle an object';
       pill.classList.add('idle');
     }
   }
@@ -580,7 +586,7 @@
 
     let seg;
     if (state.hasUserTap) {
-      seg = MagpieCutter.segmentPreview(mediaEl, state.tapNormX, state.tapNormY);
+      seg = MagpieCutter.segmentPreview(mediaEl, state.tapNormX, state.tapNormY, state.targetLoop ? { loop: state.targetLoop } : null);
     } else {
       const lock = state.isLiveCamera ? state.autoLock : null;
       // The cutter gives the locked target a head start, so two close scores can't trade places every frame
@@ -685,7 +691,7 @@
     }
 
     const key = state.hasUserTap
-      ? `tap:${state.tapNormX.toFixed(3)}:${state.tapNormY.toFixed(3)}`
+      ? `tap:${state.tapNormX.toFixed(3)}:${state.tapNormY.toFixed(3)}:${state.targetLoop ? state.targetLoopGen : ''}`
       : `auto:${state.autoLockGen}`;
     let steady = state.previewSteady;
     const sameTarget = steady && steady.key === key && steady.w === seg.w && steady.h === seg.h;
@@ -730,15 +736,23 @@
   function startLivePreviewLoop() {
     stopLivePreviewLoop();
     refreshLivePreview();
-    if (state.isLiveCamera) {
-      state.previewTimer = setInterval(refreshLivePreview, 240);
-    }
+    if (!state.isLiveCamera) return;
+    // Each look at the camera waits at least three times as long as the last one took, so a slow
+    // phone stays free for the finger
+    const tick = () => {
+      const began = performance.now();
+      refreshLivePreview();
+      if (!state.previewTimer) return;
+      state.previewTimer = setTimeout(tick, Math.max(240, (performance.now() - began) * 3));
+    };
+    state.previewTimer = setTimeout(tick, 240);
   }
 
   // ---- Studio (Point -> Snatch -> Refine -> Stash) ----
   function openStudio(initialSource = 'camera', mode = 'object', recutFind = null) {
     state.recuttingFindId = recutFind ? recutFind.id : null;
     state.hasUserTap = false;
+    state.targetLoop = null;
     state.autoLock = null;
     state.pendingAutoLock = null;
     state.tapNormX = 0.5;
@@ -813,6 +827,7 @@
   function loadBenchScene(sceneId) {
     stopCamera();
     state.hasUserTap = false;
+    state.targetLoop = null;
     document.querySelectorAll('.bench-chip').forEach((c) => c.classList.toggle('active', c.dataset.scene === sceneId));
     setStudioSourceCanvas(MagpieCutter.createShinyTestScene(sceneId));
     if (sceneId === 'bodoni-type') { setStudioMode('font'); $('input-font-name').value = 'Bodoni'; }
@@ -847,6 +862,7 @@
     img.onload = () => {
       stopCamera();
       state.hasUserTap = false;
+      state.targetLoop = null;
       setStudioSourceCanvas(img);
       if (autoSnatch) runSnatch();
     };
@@ -889,6 +905,8 @@
     $('loupe-name').textContent = name;
   }
 
+  const NOTHING_YET = 'Circle the object you want.';
+
   async function runSnatch(forceFullPhoto = false) {
     captureCurrentFrameToCanvas();
     if (!state.sourceCanvas || !state.sourceImageData) return;
@@ -928,12 +946,14 @@
       state.sourceImageData,
       state.hasUserTap ? state.tapNormX : null,
       state.hasUserTap ? state.tapNormY : null,
-      lock ? { prefer: { x: lock.cx, y: lock.cy, hold: true } } : null
+      state.hasUserTap && state.targetLoop
+        ? { loop: state.targetLoop }
+        : lock ? { prefer: { x: lock.cx, y: lock.cy, hold: true } } : null
     );
     state.workMask = seg.mask;
     if (!seg.ok) {
       await showBirdMoment('Point right at it?', 880);
-      openRefineStep('Tap the object you want.');
+      openRefineStep(NOTHING_YET);
       return;
     }
 
@@ -989,6 +1009,22 @@
         clearFirst: false
       });
     }
+
+    // The finger's path during a slide, so a ring being drawn can be seen
+    const trail = state.refineTrail;
+    if (trail && trail.length > 1) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(trail[0].x, trail[0].y);
+      for (let i = 1; i < trail.length; i++) ctx.lineTo(trail[i].x, trail[i].y);
+      ctx.strokeStyle = 'rgba(7, 12, 23, 0.55)';
+      ctx.lineWidth = Math.max(4, w / 110);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(245, 239, 226, 0.95)';
+      ctx.lineWidth = Math.max(2, w / 220);
+      ctx.stroke();
+    }
   }
 
   function applyBrushAt(canvasX, canvasY, isAdd) {
@@ -1009,7 +1045,7 @@
     if (!state.workMask || !state.sourceImageData) return;
     let count = 0;
     for (let i = 0; i < state.workMask.length; i++) if (state.workMask[i] >= 128) count++;
-    if (count < 40) { $('refine-banner').textContent = 'Tap the object you want.'; return; }
+    if (count < 40) { $('refine-banner').textContent = NOTHING_YET; return; }
 
     const fontName = state.studioMode === 'font' ? $('input-font-name').value.trim() : '';
     const stickerDataUrl = MagpieCutter.renderStickerDataUrl(state.sourceImageData, state.workMask, state.studioMode, fontName);
@@ -1266,21 +1302,71 @@
     document.querySelectorAll('.mode-tab').forEach((tab) => tab.addEventListener('click', () => setStudioMode(tab.dataset.mode)));
     document.querySelectorAll('.bench-chip').forEach((chip) => chip.addEventListener('click', () => loadBenchScene(chip.dataset.scene)));
 
-    $('media-stage').addEventListener('pointerdown', (e) => {
-      const rect = $('media-stage').getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      state.tapNormX = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
-      state.tapNormY = Math.max(0.02, Math.min(0.98, (e.clientY - rect.top) / rect.height));
+    // Pointing at the target: a tap picks the object under the finger, a ring drawn round
+    // something picks the object inside the ring. Any other slide counts as a tap in its middle.
+    const stage = $('media-stage');
+    const GESTURE_START_PX = 8;
+    let aim = null;
+
+    const stagePoint = (e) => {
+      const rect = stage.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top, w: rect.width, h: rect.height };
+    };
+    const drawAimTrail = () => {
+      const line = $('aim-trail-line');
+      if (!aim || !aim.drawing) { line.setAttribute('points', ''); return; }
+      line.setAttribute('points', aim.path.map((p) => `${((p.x / aim.w) * 100).toFixed(2)},${((p.y / aim.h) * 100).toFixed(2)}`).join(' '));
+    };
+    const aimAt = (normX, normY, loop) => {
+      state.tapNormX = Math.max(0.02, Math.min(0.98, normX));
+      state.tapNormY = Math.max(0.02, Math.min(0.98, normY));
+      state.targetLoop = loop;
+      if (loop) state.targetLoopGen++;
       state.hasUserTap = true;
       haptic('tap');
       updateReticlePosition(true);
       if (state.studioMode === 'color') sampleColorAtReticle();
       else refreshLivePreview();
+    };
+
+    stage.addEventListener('pointerdown', (e) => {
+      const pt = stagePoint(e);
+      if (!pt.w || !pt.h) return;
+      if (state.studioMode === 'color' || state.studioMode === 'picture') { aimAt(pt.x / pt.w, pt.y / pt.h, null); return; }
+      aim = { id: e.pointerId, w: pt.w, h: pt.h, path: [{ x: pt.x, y: pt.y }], drawing: false };
+      try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!aim || e.pointerId !== aim.id) return;
+      const pt = stagePoint(e);
+      const last = aim.path[aim.path.length - 1];
+      if (Math.hypot(pt.x - last.x, pt.y - last.y) < 2) return;
+      aim.path.push({ x: pt.x, y: pt.y });
+      if (!aim.drawing && Math.hypot(pt.x - aim.path[0].x, pt.y - aim.path[0].y) >= GESTURE_START_PX) aim.drawing = true;
+      drawAimTrail();
+    });
+
+    const endAim = (e, cancelled) => {
+      if (!aim || e.pointerId !== aim.id) return;
+      const a = aim;
+      aim = null;
+      drawAimTrail();
+      if (cancelled) return;
+      if (!a.drawing) { aimAt(a.path[0].x / a.w, a.path[0].y / a.h, null); return; }
+      const ring = MagpieCutter.closedLoop(a.path, Math.max(24, Math.min(a.w, a.h) * 0.1));
+      const pts = ring || a.path;
+      let sx = 0, sy = 0;
+      for (const p of pts) { sx += p.x; sy += p.y; }
+      aimAt(sx / pts.length / a.w, sy / pts.length / a.h, ring ? ring.map((p) => ({ x: p.x / a.w, y: p.y / a.h })) : null);
+    };
+    stage.addEventListener('pointerup', (e) => endAim(e, false));
+    stage.addEventListener('pointercancel', (e) => endAim(e, true));
 
     $('btn-reset-target').addEventListener('click', (e) => {
       e.stopPropagation();
       state.hasUserTap = false;
+      state.targetLoop = null;
       state.autoLock = null;
       state.pendingAutoLock = null;
       haptic('tap');
@@ -1315,8 +1401,10 @@
       const rect = rc.getBoundingClientRect();
       return { x: ((e.clientX - rect.left) / rect.width) * rc.width, y: ((e.clientY - rect.top) / rect.height) * rc.height, nx: (e.clientX - rect.left) / rect.width, ny: (e.clientY - rect.top) / rect.height };
     };
-    // The smart tool. Start off the cutout to add, on it to remove. A tap takes the whole part;
-    // a drag takes only as far as the finger has gone, and gives it back as the finger returns.
+    // The smart tool. Start off the cutout to add, on it to remove.
+    //   tap    the part under the finger, never more than a twentieth of the picture
+    //   slide  what the finger passes over, up to the edges beside it
+    //   ring   the object inside the ring becomes the cutout
     const SMART_DRAG_START_PX = 8;
     let stroke = null;
     let strokeFrame = 0;
@@ -1329,8 +1417,7 @@
     const renderStroke = () => {
       strokeFrame = 0;
       if (!stroke || !stroke.dragging) return;
-      const region = stroke.smart.regionAt(stroke.reach);
-      const res = MagpieCutter.applyRegion(stroke.base, region, !stroke.removing);
+      const res = MagpieCutter.applyRegion(stroke.base, stroke.smart.region(), !stroke.removing);
       state.workMask = res.mask;
       stroke.changed = res.changed;
       drawRefinePreview();
@@ -1351,7 +1438,7 @@
           id: e.pointerId, x0: e.clientX, y0: e.clientY, pt, base, pushed,
           removing: base[iy * w + ix] >= 128,
           hasExisting: base.some((v) => v >= 128),
-          dragging: false, smart: null, reach: 0, changed: 0
+          dragging: false, smart: null, changed: 0, path: [{ x: pt.x, y: pt.y }]
         };
       } else {
         state.isBrushing = true; applyBrushAt(pt.x, pt.y, state.refineTool === 'add');
@@ -1360,16 +1447,18 @@
 
     rc.addEventListener('pointermove', (e) => {
       if (stroke && e.pointerId === stroke.id) {
-        const dist = Math.hypot(e.clientX - stroke.x0, e.clientY - stroke.y0);
         if (!stroke.dragging) {
-          if (dist < SMART_DRAG_START_PX) return;
+          if (Math.hypot(e.clientX - stroke.x0, e.clientY - stroke.y0) < SMART_DRAG_START_PX) return;
           stroke.dragging = true;
           stroke.smart = MagpieCutter.beginSmartStroke(state.sourceImageData, stroke.pt.nx, stroke.pt.ny);
-          $('refine-banner').textContent = stroke.removing ? 'Removing. Drag back for less.' : 'Adding. Drag back for less.';
+          state.refineTrail = stroke.path;
+          $('refine-banner').textContent = stroke.removing ? 'Removing under your finger.' : 'Adding under your finger.';
         }
-        // Reach in photo pixels: the selection front keeps just ahead of the finger
-        const rect = rc.getBoundingClientRect();
-        stroke.reach = 2 + dist * (rc.width / rect.width) * 1.2;
+        const pt = getRefineCoords(e);
+        const last = stroke.path[stroke.path.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) < 1.5) return;
+        stroke.path.push({ x: pt.x, y: pt.y });
+        stroke.smart.moveTo(pt.nx, pt.ny);
         if (!strokeFrame) strokeFrame = requestAnimationFrame(renderStroke);
         return;
       }
@@ -1383,9 +1472,11 @@
       if (!stroke || e.pointerId !== stroke.id) return;
       if (strokeFrame) { cancelAnimationFrame(strokeFrame); strokeFrame = 0; }
       const s = stroke;
+      const img = state.sourceImageData;
 
       if (cancelled) {
         stroke = null;
+        state.refineTrail = null;
         state.workMask = s.base;
         if (s.pushed) dropRefineHistory();
         drawRefinePreview();
@@ -1393,31 +1484,44 @@
       }
 
       if (s.dragging) {
+        const ring = MagpieCutter.closedLoop(s.path, Math.max(24, Math.min(img.width, img.height) * 0.1));
+        if (ring) {
+          // A ring round something: the object in it becomes the cutout. Undo brings the old one back.
+          const res = MagpieCutter.objectInLoop(img, ring.map((p) => ({ x: p.x / img.width, y: p.y / img.height })));
+          stroke = null;
+          state.refineTrail = null;
+          state.workMask = res.mask;
+          $('refine-banner').textContent = res.found ? 'Took what you circled.' : 'Took the circled area.';
+          haptic('tap');
+          drawRefinePreview();
+          return;
+        }
         renderStroke();
         stroke = null;
+        state.refineTrail = null;
+        drawRefinePreview();
         if (s.changed > 0) {
           $('refine-banner').textContent = s.removing ? 'Removed.' : 'Added.';
           haptic('tap');
         } else {
           if (s.pushed) dropRefineHistory();
-          $('refine-banner').textContent = s.removing ? 'Drag further to remove.' : 'Drag further to add.';
+          $('refine-banner').textContent = s.removing ? 'Slide over what to remove.' : 'Slide over what to add.';
         }
         return;
       }
 
       stroke = null;
-      if (!s.hasExisting) {
-        const seg = MagpieCutter.segmentSubject(state.sourceImageData, s.pt.nx, s.pt.ny);
-        state.workMask = seg.mask;
-        $('refine-banner').textContent = seg.ok ? (seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.') : 'Tap the object you want.';
+      const res = MagpieCutter.beginSmartStroke(img, s.pt.nx, s.pt.ny).tap(s.base, !s.removing);
+      state.workMask = res.mask;
+      if (res.changed <= 20) {
+        if (s.pushed) dropRefineHistory();
+        $('refine-banner').textContent = s.removing ? 'Slide to remove a little.' : 'Tap another part to add.';
       } else if (s.removing) {
-        const res = MagpieCutter.smartRemoveRegionAt(state.sourceImageData, s.base, s.pt.nx, s.pt.ny);
-        state.workMask = res.mask;
-        $('refine-banner').textContent = res.removed > 20 ? 'Removed that part.' : 'Drag to remove a little.';
+        $('refine-banner').textContent = res.whole ? 'Removed that part.' : 'Removed a bit. Tap next to it for more.';
+      } else if (!s.hasExisting) {
+        $('refine-banner').textContent = 'Added a bit. Circle it to take it whole.';
       } else {
-        const res = MagpieCutter.smartAddRegionAt(state.sourceImageData, s.base, s.pt.nx, s.pt.ny);
-        state.workMask = res.mask;
-        $('refine-banner').textContent = res.added > 20 ? 'Added whole part.' : 'Tap another part to add.';
+        $('refine-banner').textContent = res.whole ? 'Added that part.' : 'Added a bit. Tap next to it for more.';
       }
       haptic('tap');
       drawRefinePreview();
