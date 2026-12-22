@@ -1,8 +1,10 @@
-// Magpie v0.4 Multi-Cloud Backup (OneDrive, Google Drive, iCloud Drive)
-// Works with zero backend servers and zero third-party OAuth:
-// - Android APK: uses Android Storage Access Framework (persistable cloud URI for Google Drive, OneDrive, etc.)
-// - Desktop/Chrome Web: uses File System Access API (persisted handle in IndexedDB to OneDrive / Google Drive / iCloud folder)
-// - iOS/Safari fallback: uses native Share Sheet / Files app (iCloud Drive, OneDrive, Google Drive)
+// Magpie v0.4 Multi-Cloud Backup (OneDrive, Google Drive)
+// Works with zero backend servers:
+// - Android APK, OneDrive: signs in to Microsoft in the browser and uses OneDrive's own service (OneDrive.java),
+//   because OneDrive doesn't accept new files through Android's picker
+// - Android APK, Google Drive and others: uses Android Storage Access Framework (persistable cloud URI)
+// - Desktop/Chrome Web: uses File System Access API (persisted handle in IndexedDB to OneDrive / Google Drive folder)
+// - iOS/Safari fallback: uses native Share Sheet / Files app (OneDrive, Google Drive)
 (function (global) {
   'use strict';
 
@@ -30,9 +32,37 @@
       const resolve = pendingAndroidResolver;
       pendingAndroidResolver = null;
       resolve(payload);
+    } else if (payload.signedIn) {
+      // Android closed Magpie while the browser was open, so nothing is waiting: finish, then show the result
+      mergeThenBackUp().then((res) => { if (res.ok && res.finds) location.reload(); });
     }
     if (onStatusChangeCb) onStatusChangeCb();
   };
+
+  // A OneDrive that already holds a nest (a new phone, a reinstall) is added to this one before it is
+  // overwritten. Where both have a find, the later edit wins.
+  async function mergeThenBackUp() {
+    const cloud = await callAndroidAsync(() => window.MagpieAndroid.readCloudBackup());
+    let finds = 0;
+    if (!cloud.ok) return cloud;
+    if (cloud.content) {
+      try {
+        const bundle = JSON.parse(cloud.content);
+        const mine = new Map((await MagpieStore.getAllFinds()).map((f) => [f.id, f]));
+        const nests = new Set((await MagpieStore.getAllNests()).map((n) => n.id));
+        if (Array.isArray(bundle.finds)) {
+          bundle.finds = bundle.finds.filter((f) => !mine.has(f.id) || (f.updatedAt || 0) > (mine.get(f.id).updatedAt || 0));
+        }
+        if (Array.isArray(bundle.nests)) bundle.nests = bundle.nests.filter((n) => !nests.has(n.id));
+        finds = (await MagpieStore.importAll(bundle)).finds;
+      } catch (err) {
+        return { ok: false, error: `Couldn’t read the backup already in OneDrive, so it was left alone. ${err.message || ''}`.trim() };
+      }
+    }
+    const json = JSON.stringify(await MagpieStore.exportAll());
+    const saved = await callAndroidAsync(() => window.MagpieAndroid.writeCloudBackup(json));
+    return saved.ok ? { ...saved, provider: 'OneDrive', finds } : saved;
+  }
 
   function callAndroidAsync(invoker) {
     return new Promise((resolve) => {
@@ -50,7 +80,6 @@
     const s = String(nameOrUri || '').toLowerCase();
     if (s.includes('onedrive') || s.includes('skydrive') || s.includes('microsoft')) return 'OneDrive';
     if (s.includes('google') || s.includes('docs.storage') || s.includes('gdrive')) return 'Google Drive';
-    if (s.includes('icloud') || s.includes('apple')) return 'iCloud Drive';
     return fallbackProvider || 'Cloud Drive';
   }
 
@@ -101,15 +130,20 @@
     return true;
   }
 
-  // Pick a new cloud backup destination (Google Drive, OneDrive, or iCloud Drive)
+  // Pick a new cloud backup destination (Google Drive or OneDrive)
   async function connectNew(providerHint = 'Cloud Drive') {
+    if (hasAndroidCloud() && providerHint === 'OneDrive') {
+      const res = await callAndroidAsync(() => window.MagpieAndroid.signInToOneDrive());
+      return res.ok ? mergeThenBackUp() : res;
+    }
+
     const json = JSON.stringify(await MagpieStore.exportAll());
 
     if (hasAndroidCloud()) {
       const res = await callAndroidAsync(() =>
         window.MagpieAndroid.pickNewCloudBackupFile(DEFAULT_FILENAME, providerHint, json)
       );
-      return res;
+      return { ...res, provider: res.providerLabel };
     }
 
     if (hasFileSystemAccess()) {
@@ -136,7 +170,7 @@
       }
     }
 
-    // iOS / Safari fallback: open native Share Sheet so user can save directly to iCloud Drive, OneDrive, or Google Drive
+    // iOS / Safari fallback: open native Share Sheet so user can save directly to OneDrive or Google Drive
     try {
       const file = new File([json], DEFAULT_FILENAME, { type: 'application/json' });
       if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -159,7 +193,7 @@
     }
   }
 
-  // Link an existing backup file from Google Drive / OneDrive / iCloud Drive and restore it
+  // Link an existing backup file from Google Drive / OneDrive and restore it
   async function linkAndRestoreExisting(providerHint = 'Cloud Drive') {
     if (hasAndroidCloud()) {
       const res = await callAndroidAsync(() => window.MagpieAndroid.linkExistingCloudBackupFile(providerHint));
@@ -201,6 +235,11 @@
 
   // Push latest nest snapshot to the linked cloud file
   async function backupNow(silent = false) {
+    if (hasAndroidCloud()) {
+      // Never synced means the nest already in OneDrive hasn't been read yet, so don't write over it
+      const status = await getStatus();
+      if (status.linked && status.provider === 'OneDrive' && !status.lastSyncedAt) return mergeThenBackUp();
+    }
     const json = JSON.stringify(await MagpieStore.exportAll());
 
     if (hasAndroidCloud()) {
@@ -237,6 +276,7 @@
   async function restoreFromLinked() {
     if (hasAndroidCloud()) {
       const res = await callAndroidAsync(() => window.MagpieAndroid.readCloudBackup());
+      if (res.empty) return { ok: false, error: 'The backup is no longer in OneDrive. Tap Back up now to save a new one.' };
       if (!res.ok || !res.content) return res;
       try {
         const imported = await MagpieStore.importAll(JSON.parse(res.content));

@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.Log;
@@ -44,6 +45,8 @@ public class MainActivity extends Activity {
     private static final String KEY_CLOUD_NAME = "name";
     private static final String KEY_CLOUD_PROVIDER = "provider";
     private static final String KEY_CLOUD_SYNCED = "lastSyncedAt";
+    /** Stored in place of a file URI when the backup lives in OneDrive through its own service. */
+    private static final String ONEDRIVE_LINK = "onedrive:";
 
     /** The activity while it is on screen. Background updates wait while there is one. */
     static volatile MainActivity front;
@@ -60,12 +63,15 @@ public class MainActivity extends Activity {
     private String pendingSharedImageDataUrl;
     private String pendingCloudInitialJson;
     private String pendingCloudProviderHint;
+    private OneDrive oneDrive;
+    private JSONObject pendingSignInResult;
     private boolean pageLoaded = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         current = this;
+        oneDrive = new OneDrive(new File(getNoBackupFilesDir(), "onedrive.json"));
         Updates.schedule(this);
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF0D1526);
@@ -87,6 +93,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
                 deliverPendingSharedImage();
+                deliverSignInResult();
                 showUpdate();
             }
         });
@@ -213,6 +220,12 @@ public class MainActivity extends Activity {
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
+        Uri link = intent.getData();
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && link != null && link.toString().startsWith(OneDrive.REDIRECT)) {
+            intent.setData(null); // a sign-in answer works once
+            finishOneDriveSignIn(link.toString());
+            return;
+        }
         if (Intent.ACTION_SEND.equals(intent.getAction()) && intent.getType() != null && intent.getType().startsWith("image/")) {
             Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (uri != null) {
@@ -244,6 +257,51 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void finishOneDriveSignIn(String redirect) {
+        new Thread(() -> {
+            JSONObject res = new JSONObject();
+            try {
+                if (oneDrive.finishSignIn(redirect)) {
+                    getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE).edit()
+                        .putString(KEY_CLOUD_URI, ONEDRIVE_LINK)
+                        .putString(KEY_CLOUD_NAME, OneDrive.FILE_NAME)
+                        .putString(KEY_CLOUD_PROVIDER, "OneDrive")
+                        .putLong(KEY_CLOUD_SYNCED, 0L)
+                        .apply();
+                    res.put("ok", true);
+                    res.put("signedIn", true);
+                } else {
+                    res.put("ok", false);
+                    res.put("cancelled", true);
+                }
+            } catch (Exception e) {
+                Log.w("Magpie", "OneDrive sign-in failed", e);
+                try {
+                    res.put("ok", false);
+                    res.put("error", e.getMessage() != null ? e.getMessage() : "OneDrive sign-in failed.");
+                } catch (Exception ignored) {}
+            }
+            runOnUiThread(() -> {
+                pendingSignInResult = res;
+                deliverSignInResult();
+            });
+        }, "onedrive-sign-in").start();
+    }
+
+    /** Android may have closed Magpie behind the browser, so the page might still be loading. */
+    private void deliverSignInResult() {
+        if (!pageLoaded || pendingSignInResult == null) return;
+        JSONObject res = pendingSignInResult;
+        pendingSignInResult = null;
+        sendCloudCallback(res);
+    }
+
+    /** True for the phone's own storage: Downloads, Documents, SD card and the media folders. */
+    private static boolean isOnPhone(Uri uri) {
+        String auth = uri.getAuthority() == null ? "" : uri.getAuthority();
+        return auth.equals("com.android.externalstorage.documents") || auth.startsWith("com.android.providers.");
+    }
+
     private String queryDisplayName(Uri uri) {
         try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
@@ -260,6 +318,7 @@ public class MainActivity extends Activity {
         if (auth.contains("microsoft") || auth.contains("skydrive") || auth.contains("onedrive")) return "OneDrive";
         if (auth.contains("dropbox")) return "Dropbox";
         if (auth.contains("nextcloud") || auth.contains("owncloud")) return "Nextcloud";
+        if (uri != null && isOnPhone(uri)) return "This phone";
         if (fallbackHint != null && !fallbackHint.isEmpty()) return fallbackHint;
         return "Cloud Drive";
     }
@@ -355,6 +414,7 @@ public class MainActivity extends Activity {
                     res.put("ok", true);
                     res.put("fileName", displayName);
                     res.put("providerLabel", providerLabel);
+                    res.put("onPhone", isOnPhone(uri));
                     res.put("lastSyncedAt", now);
                 } catch (Exception e) {
                     try {
@@ -403,6 +463,20 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void signInToOneDrive() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(oneDrive.signInUrl())));
+                } catch (Exception e) {
+                    Log.w("Magpie", "Could not open OneDrive sign-in", e);
+                    JSONObject res = new JSONObject();
+                    try { res.put("ok", false); res.put("error", "Couldn’t open a browser to sign in to OneDrive."); } catch (Exception ignored) {}
+                    sendCloudCallback(res);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void pickNewCloudBackupFile(String suggestedName, String providerHint, String initialJson) {
             pendingCloudInitialJson = initialJson;
             pendingCloudProviderHint = providerHint;
@@ -411,6 +485,12 @@ public class MainActivity extends Activity {
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("application/json");
                 intent.putExtra(Intent.EXTRA_TITLE, suggestedName != null ? suggestedName : "magpie-nest-backup.magpie.json");
+                if ("Google Drive".equals(providerHint)) {
+                    // Opens the picker in Drive (its first account) instead of the last folder used.
+                    // If Drive isn't there under this name, Android falls back to its usual start.
+                    intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                        DocumentsContract.buildRootUri("com.google.android.apps.docs.storage", "1"));
+                }
                 startActivityForResult(intent, REQ_CLOUD_CREATE);
             });
         }
@@ -440,8 +520,8 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 JSONObject res = new JSONObject();
                 try {
-                    Uri uri = Uri.parse(uriStr);
-                    writeTextToUri(uri, json);
+                    if (ONEDRIVE_LINK.equals(uriStr)) oneDrive.write(json);
+                    else writeTextToUri(Uri.parse(uriStr), json);
                     long now = System.currentTimeMillis();
                     prefs.edit().putLong(KEY_CLOUD_SYNCED, now).apply();
                     res.put("ok", true);
@@ -466,9 +546,10 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 JSONObject res = new JSONObject();
                 try {
-                    String content = readTextFromUri(Uri.parse(uriStr));
+                    String content = ONEDRIVE_LINK.equals(uriStr) ? oneDrive.read() : readTextFromUri(Uri.parse(uriStr));
                     res.put("ok", true);
-                    res.put("content", content);
+                    if (content != null) res.put("content", content);
+                    else res.put("empty", true);
                 } catch (Exception e) {
                     try { res.put("ok", false); res.put("error", e.getMessage() != null ? e.getMessage() : "Could not read cloud backup."); } catch (Exception ignored) {}
                 }
@@ -480,7 +561,9 @@ public class MainActivity extends Activity {
         public void unlinkCloudBackup() {
             SharedPreferences prefs = getSharedPreferences(PREFS_CLOUD, MODE_PRIVATE);
             String uriStr = prefs.getString(KEY_CLOUD_URI, null);
-            if (uriStr != null) {
+            if (ONEDRIVE_LINK.equals(uriStr)) {
+                oneDrive.signOut();
+            } else if (uriStr != null) {
                 try {
                     getContentResolver().releasePersistableUriPermission(
                         Uri.parse(uriStr),

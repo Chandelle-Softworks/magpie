@@ -2141,7 +2141,14 @@
         const res = await MagpieCloud.connectNew(provider);
         await refreshCloudUI();
         if (res.cancelled) return;
-        if (res.ok) {
+        if (res.ok && res.finds) {
+          state.nests = await MagpieStore.ensureDefaultNest();
+          state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
+          render();
+          showToast(`Linked ${res.provider}. Brought back ${res.finds} finds.`);
+        } else if (res.ok && res.onPhone) {
+          showToast(`That saved on this phone, not ${provider}. Unlink, then pick ${provider} from the ☰ menu.`);
+        } else if (res.ok) {
           showToast(res.shared ? `Shared backup to ${provider}.` : `Linked ${res.provider || provider}.`);
         } else {
           showToast(res.error || 'Could not link cloud backup.');
@@ -2176,7 +2183,8 @@
       if (!window.MagpieCloud) return;
       const res = await MagpieCloud.backupNow(false);
       await refreshCloudUI();
-      if (res.ok) showToast('Backed up to cloud.');
+      if (res.ok && res.finds) location.reload();
+      else if (res.ok) showToast('Backed up to cloud.');
       else if (res.needsPermission) showToast('Tap Back up now again to grant access.');
       else showToast(res.error || 'Backup failed.');
     });

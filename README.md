@@ -18,6 +18,7 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
   - Adaptive Swoop Blue launcher icon
   - `ACTION_SEND` (`image/*`) share receiver so you can share any photo or screenshot from any Android app directly into Magpie
   - Native camera permission & file picker integration
+  - Cloud backup: OneDrive through a Microsoft sign-in in the browser (the backup lives in OneDrive's `Apps/Magpie` folder, the only folder Magpie can reach), Google Drive and other storage apps through Android's file picker
   - Native Android Share Sheet bridge for `"Fine."` sticker sharing and `.magpie.json` backups
   - Reproducible build script (`android/build-apk.sh`)
 - **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.
