@@ -36,8 +36,11 @@ Magpie pairs the quiet gravitas of a vintage ornithological field guide with the
 - **Hex & Depth Readouts:** Monospace (`JetBrains Mono` / `ui-monospace`).
 
 ## 4. Iconography System
-- **App Icon (`magpie-icon.svg`):** Side-profile Eurasian magpie perched on a Midnight Nest `#0D1526` squircle with a subtle brass specimen hairline border, iridescent teal-blue wing/tail feathers, crisp cream scapular & belly, and a gleaming Glint Gold skeleton key + 4-point glint star held in its beak.
-- **Android Adaptive Icon (`magpie-icon-foreground.svg`):** Centered inside the 66% safe zone on a `#0D1526` adaptive background.
+- **Primary icon** — Swoop Blue. A white outline separates the diving magpie from a midnight blue background. Keep the four-point glint below the beak.
+- **Web** — `web/icons/icon.svg` matches `brand/magpie-icon.svg`. The PWA includes regular and maskable 192 px and 512 px PNGs. The Apple touch icon uses a solid 180 px square.
+- **Android** — `magpie-icon-foreground.svg` keeps the full bird and glint inside the central 66 dp circle of a 108 dp foreground. The launcher supplies the #001640 background and the mask. The APK build renders five densities from both SVGs.
+- **Backup icon** — Ring Thief v2 in `brand/backup/`. Keep the rounded and square versions available separately.
+- **In-app illustrations** — The perched and animated birds remain independent of the launcher icon.
 - **3-Tier Shininess Marks:**
   - `shiny`: single 4-point glint (`✦`)
   - `very shiny`: framed glint badge (`✦✦`)

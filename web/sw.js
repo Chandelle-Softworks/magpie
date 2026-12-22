@@ -1,4 +1,4 @@
-const CACHE_NAME = 'magpie-v0.5.1';
+const CACHE_NAME = 'magpie-v0.5.2';
 const ASSETS = [
   './',
   './index.html',
@@ -14,7 +14,10 @@ const ASSETS = [
   './icons/magpie-swoop.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/mascot.jpg'
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png',
+  './icons/favicon-32.png',
+  './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -26,7 +29,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('magpie-v') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });

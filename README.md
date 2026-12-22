@@ -14,12 +14,12 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
   - **Search by Glint**: OKLab perceptual color extraction (cutout pixels only) + multi-color recipes for `gold`, `silver`, `brass`, `chrome`, `copper`, and `iridescent`, plus color wheel and text search. Matches glint and rise while non-matches dim.
   - **100% on-device**: IndexedDB storage, single-file `.magpie.json` export/import, reduced-motion accessibility mode, and `"Fine."` single-sticker sharing.
 - **`android/`** — Native Android wrapper (`com.chandellesoftworks.magpie`, minSdk 26 / targetSdk 34) bundling the web app offline with:
-  - Adaptive Midnight Nest + Glint Gold launcher icon
+  - Adaptive Swoop Blue launcher icon
   - `ACTION_SEND` (`image/*`) share receiver so you can share any photo or screenshot from any Android app directly into Magpie
   - Native camera permission & file picker integration
   - Native Android Share Sheet bridge for `"Fine."` sticker sharing and `.magpie.json` backups
   - Reproducible build script (`android/build-apk.sh`)
-- **`brand/`** — Brand identity, color palette, typography, bird voice, and vector iconography (`BRAND.md`, `magpie-icon.svg`, `magpie-wordmark.svg`).
+- **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.
 - **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and builds/attaches `Magpie.apk` to GitHub Releases on `v*` tags.
 
 ## Running locally

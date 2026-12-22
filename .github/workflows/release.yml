@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   deploy-pages:
+    # The Pages environment accepts main. Tags publish only the signed APK.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
