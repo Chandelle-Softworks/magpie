@@ -36,6 +36,10 @@ With Android SDK 34 (`platforms;android-34`, `build-tools;34.0.0`) and JDK 17 in
 bash android/build-apk.sh
 ```
 
+#### Updates
+
+The installed app reads the latest GitHub Release when it is opened and every six hours, and shows **Update to x.y.z** when a newer one is published. The first tap asks you to allow Magpie under **Install unknown apps**. After that, on Android 12 and later, updates also install by themselves in the background; Android 8 to 11 always asks. Releases must be tagged `vX.Y.Z` with an asset named `Magpie-vX.Y.Z.apk`.
+
 #### Signing
 
 Android installs an update over an existing app only when both APKs are signed with the same key. Every release is signed with one permanent Magpie release key, so updates install in place.

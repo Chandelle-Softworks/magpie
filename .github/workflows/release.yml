@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -36,6 +37,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test
+        run: |
+          node --test test/*.test.mjs
+          javac -d "$RUNNER_TEMP/java-test" android/src/com/chandellesoftworks/magpie/Release.java android/test/ReleaseTest.java
+          java -cp "$RUNNER_TEMP/java-test" com.chandellesoftworks.magpie.ReleaseTest
       - name: Install SVG renderer for Android icons
         run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
       - name: Restore release signing key
@@ -62,3 +68,29 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/Magpie-*.apk
+
+  # Volet Ballet (the planner): on a version tag, once the APK is on the release, register it on the Installers page.
+  planner:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-android-apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Register the release and installer on Volet Ballet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CID: ${{ secrets.PLANNER_CLIENT_ID }}
+          CSEC: ${{ secrets.PLANNER_CLIENT_SECRET }}
+          PLANNER: https://projects-tracker.josiahtgrindrod.workers.dev
+          PROJECT: magpie
+        run: |
+          if [ -z "$CID" ] || [ -z "$CSEC" ]; then echo "::notice::No PLANNER_CLIENT_ID/SECRET: skipping Volet Ballet registration"; exit 0; fi
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > rel.json
+          jq --arg v "$VER" '{installers: [(.published_at[0:10]) as $d | .assets[] | select(.name | endswith(".apk"))
+              | {url: .browser_download_url, version: $v, released_at: $d, size_bytes: .size, platform: "android", label: "Magpie for Android (APK)"}]}' rel.json > installers.json
+          jq --arg p "$PROJECT" --arg v "$VER" --arg t "$GITHUB_REF_NAME" '{project_id: $p, version: $v, tag: $t, released_at: .published_at, url: .html_url, notes: "Android APK attached."}' rel.json > release.json
+          H=(-H "CF-Access-Client-Id: $CID" -H "CF-Access-Client-Secret: $CSEC" -H "X-Actor: GitHub Actions" -H "Content-Type: application/json")
+          curl -fsS -X PUT "${H[@]}" --data @installers.json "$PLANNER/api/projects/$PROJECT/installers" | jq -c '[.installers[] | {label, version}]'
+          if OUT=$(curl -fsS -X POST "${H[@]}" --data @release.json "$PLANNER/api/releases" 2>&1); then echo "$OUT" | jq -c .
+          else echo "::warning::Release not added on Volet Ballet (it may already exist): $OUT"; fi

@@ -15,6 +15,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -44,6 +45,15 @@ public class MainActivity extends Activity {
     private static final String KEY_CLOUD_PROVIDER = "provider";
     private static final String KEY_CLOUD_SYNCED = "lastSyncedAt";
 
+    /** The activity while it is on screen. Background updates wait while there is one. */
+    static volatile MainActivity front;
+    /** The latest live activity, so an install started here still hears back under Android's prompt. */
+    static volatile MainActivity current;
+    /** Set while a picker or permission screen opened from here covers the activity. */
+    private volatile boolean awaitingResult;
+    private volatile Release update;
+    private volatile String updateStatus = "";
+
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
@@ -55,6 +65,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = this;
+        Updates.schedule(this);
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF0D1526);
         setContentView(webView);
@@ -75,6 +87,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
                 deliverPendingSharedImage();
+                showUpdate();
             }
         });
 
@@ -101,6 +114,7 @@ public class MainActivity extends Activity {
                     }
                     if (wantsCamera && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         pendingWebPermission = request;
+                        awaitingResult = true;
                         requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
                     } else {
                         request.grant(request.getResources());
@@ -111,6 +125,83 @@ public class MainActivity extends Activity {
 
         handleIncomingIntent(getIntent());
         webView.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    /** On screen, or waiting on a picker it opened: installing now would interrupt the user. */
+    static boolean inUse() {
+        MainActivity activity = current;
+        return front != null || (activity != null && activity.awaitingResult);
+    }
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        awaitingResult = requestCode >= 0;
+        super.startActivityForResult(intent, requestCode, options);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        awaitingResult = false;
+        front = this;
+        checkForUpdate();
+    }
+
+    @Override
+    protected void onPause() {
+        if (front == this) front = null;
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
+    }
+
+    private void checkForUpdate() {
+        new Thread(() -> {
+            try {
+                update = Updates.check(this);
+                showUpdate();
+            } catch (Exception e) {
+                Log.w("Magpie", "Update check failed", e);
+            }
+        }, "update-check").start();
+    }
+
+    /** Tells the page which update to offer, if any. */
+    private void showUpdate() {
+        runOnUiThread(() -> {
+            Release r = update;
+            if (webView == null || !pageLoaded) return;
+            String version = r == null ? "null" : JSONObject.quote(r.name);
+            webView.evaluateJavascript("window.MagpieUpdate && window.MagpieUpdate("
+                    + version + ", " + JSONObject.quote(updateStatus) + ");", null);
+        });
+    }
+
+    private void installUpdate() {
+        Release r = update;
+        if (r == null || "downloading".equals(updateStatus)) return;
+        updateStatus = "downloading";
+        showUpdate();
+        new Thread(() -> {
+            try {
+                Updates.install(this, r, false);
+                // Handed to Android. The button is usable again if its prompt is dismissed.
+                updateStatus = "";
+                showUpdate();
+            } catch (Exception e) {
+                Log.w("Magpie", "Update failed", e);
+                updateFailed(false);
+            }
+        }, "update-install").start();
+    }
+
+    void updateFailed(boolean cancelled) {
+        updateStatus = cancelled ? "" : "failed";
+        showUpdate();
     }
 
     @Override
@@ -434,6 +525,11 @@ public class MainActivity extends Activity {
                 share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(Intent.createChooser(share, "Export Magpie Nest"));
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void installUpdate() {
+            runOnUiThread(MainActivity.this::installUpdate);
         }
 
         @JavascriptInterface
