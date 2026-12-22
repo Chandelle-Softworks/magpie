@@ -1,4 +1,4 @@
-// Magpie v0.5 On-Device Interactive Cutter, Smart Additive Region Tap & Borderless Nest Renderer
+// Magpie On-Device Interactive Cutter: brightness-led shine scoring, tap and drag region select & Borderless Nest Renderer
 // Kept behind a single MagpieCutter interface so native ML Kit / MediaPipe
 // can be swapped in cleanly (Spec Section 6).
 (function (global) {
@@ -22,20 +22,67 @@
     return { canvas, ctx, w, h };
   }
 
-  // Precompute OKLab arrays once per segmentation call for speed
+  const labCache = new WeakMap();
+
+  // Precompute OKLab arrays plus a brightness channel
   function buildLabBuffers(data, w, h) {
     const n = w * h;
     const Ls = new Float32Array(n);
     const As = new Float32Array(n);
     const Bs = new Float32Array(n);
+    const Vs = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const p = i * 4;
-      const lab = MagpieColor.rgbToOklab(data[p], data[p + 1], data[p + 2]);
+      const r = data[p], g = data[p + 1], b = data[p + 2];
+      const lab = MagpieColor.rgbToOklab(r, g, b);
       Ls[i] = lab.L;
       As[i] = lab.a;
       Bs[i] = lab.b;
+      // Brightness, not whiteness: the strongest channel counts for more than lightness,
+      // so a gold or copper glint reads as bright as a white one.
+      Vs[i] = 0.65 * (Math.max(r, g, b) / 255) + 0.35 * lab.L;
     }
-    return { Ls, As, Bs };
+    return { Ls, As, Bs, Vs };
+  }
+
+  // One set of buffers per image, shared by every tap and drag on it
+  function labBuffersFor(imageData) {
+    let bufs = labCache.get(imageData);
+    if (!bufs) {
+      bufs = buildLabBuffers(imageData.data, imageData.width, imageData.height);
+      labCache.set(imageData, bufs);
+    }
+    return bufs;
+  }
+
+  // Distance of every pixel from the colours around the frame edge (the assumed background)
+  function borderDistsFor(imageData, bufs) {
+    if (bufs.dists) return bufs.dists;
+    const w = imageData.width, h = imageData.height, data = imageData.data;
+    const { Ls, As, Bs } = bufs;
+    const borderSamples = sampleBorderLab(Ls, As, Bs, w, h);
+    const dists = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (data[i * 4 + 3] < 40) continue;
+      dists[i] = minDistToSamples(Ls[i], As[i], Bs[i], borderSamples);
+    }
+    bufs.dists = dists;
+    return dists;
+  }
+
+  // Quantile of a float buffer from an even sample, so one stray pixel cannot move it
+  function quantileOf(values, q, maxSamples = 4096) {
+    const step = Math.max(1, Math.floor(values.length / maxSamples));
+    const picked = new Float32Array(Math.ceil(values.length / step));
+    let k = 0;
+    for (let i = 0; i < values.length; i += step) picked[k++] = values[i];
+    const sorted = picked.subarray(0, k).sort();
+    return k ? sorted[Math.min(k - 1, Math.round(q * (k - 1)))] : 0;
+  }
+
+  function ramp(x, lo, hi) {
+    const t = (x - lo) / (hi - lo);
+    return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
   }
 
   function sampleBorderLab(Ls, As, Bs, w, h) {
@@ -148,41 +195,126 @@
     return out;
   }
 
-  // Measure shininess of a component: specular highlight range + chroma/iridescence
-  function scoreComponentShininess(comp, Ls, As, Bs) {
-    const step = Math.max(1, Math.floor(comp.length / 260));
-    let minL = 1, maxL = 0, specCount = 0, highChroma = 0, sampled = 0;
-    for (let i = 0; i < comp.length; i += step) {
-      const idx = comp[i];
-      const L = Ls[idx];
-      const c = Math.hypot(As[idx], Bs[idx]);
-      if (L < minL) minL = L;
-      if (L > maxL) maxL = L;
-      if (L > 0.85) specCount++;
-      if (c > 0.11) highChroma++;
-      sampled++;
+  // Two local views of brightness inside a mask:
+  //   peaks  how far each pixel sits above the average of the masked pixels around it
+  //   soft   brightness averaged over a few pixels, so fine dark detail (print, hairlines, noise)
+  //          melts into its background while broad tone (a shadowed side, a dark reflection) stays
+  // floor lifts darker pixels before the peaks average, so a pale patch beside a dark hole
+  // does not pass for a highlight.
+  function localBrightness(Vs, mask, w, h, floor = 0) {
+    const r = Math.max(2, Math.round(Math.min(w, h) / 14));
+    const rSoft = Math.max(1, Math.round(Math.min(w, h) / 40));
+    const W = w + 1;
+    const sumV = new Float64Array(W * (h + 1));
+    const sumF = new Float64Array(W * (h + 1));
+    const sumM = new Int32Array(W * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let rowV = 0, rowF = 0, rowM = 0;
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (mask[i] >= 128) { rowV += Vs[i]; rowF += Vs[i] > floor ? Vs[i] : floor; rowM++; }
+        const o = (y + 1) * W + (x + 1);
+        sumV[o] = sumV[o - W] + rowV;
+        sumF[o] = sumF[o - W] + rowF;
+        sumM[o] = sumM[o - W] + rowM;
+      }
     }
-    if (sampled === 0) return 0;
-    const dynRange = maxL - minL;
-    const specRatio = specCount / sampled;
-    const chromaRatio = highChroma / sampled;
-
-    let shiny = 0;
-    if (dynRange > 0.36 && specRatio > 0.015) shiny += 0.65;
-    if (dynRange > 0.52) shiny += 0.35;
-    if (chromaRatio > 0.22) shiny += 0.45;
-    if (specRatio > 0.06 && dynRange > 0.28) shiny += 0.35;
-    return Math.min(1.5, shiny);
+    const meanAround = (sums, x, y, rad) => {
+      const x0 = Math.max(0, x - rad), x1 = Math.min(w, x + rad + 1);
+      const y0 = Math.max(0, y - rad), y1 = Math.min(h, y + rad + 1);
+      const cnt = sumM[y1 * W + x1] - sumM[y0 * W + x1] - sumM[y1 * W + x0] + sumM[y0 * W + x0];
+      const tot = sums[y1 * W + x1] - sums[y0 * W + x1] - sums[y1 * W + x0] + sums[y0 * W + x0];
+      return tot / Math.max(1, cnt);
+    };
+    const peaks = new Float32Array(w * h);
+    const soft = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (mask[i] < 128) continue;
+        peaks[i] = Vs[i] - meanAround(sumF, x, y, r);
+        soft[i] = meanAround(sumV, x, y, rSoft);
+      }
+    }
+    return { peaks, soft };
   }
 
-  // Pick best connected component in auto mode: ANY object is eligible, shiny objects get priority
-  function selectBestAutoComponent(mask, w, h, Ls, As, Bs) {
+  // Measure shininess of a component, from 0 (matte) to 1.5.
+  // Shiny means highlights that stand well clear of the object's own body and of the scene around it,
+  // in any colour. Being pale earns nothing: a flat white card has no highlights, however light it is,
+  // and print on it is not a "dark body" either (the body is read from softened brightness).
+  // Brightness is read against the scene's own white point (scene.ref), so the same object scores the
+  // same when the camera's exposure drifts. Everything comes from percentiles and smooth ramps, so the
+  // score moves gently from frame to frame.
+  function scoreComponentShininess(comp, bufs, local, scene) {
+    const { Vs, As, Bs } = bufs;
+    const { peaks, soft } = local;
+    const n = comp.length;
+    if (!n) return 0;
+    const ref = scene.ref;
+    const step = Math.max(1, Math.floor(n / 720));
+    const vals = new Float32Array(Math.ceil(n / step));
+    const softVals = new Float32Array(vals.length);
+    let k = 0, vivid = 0;
+    for (let i = 0; i < n; i += step) {
+      const idx = comp[i];
+      const v = Vs[idx];
+      softVals[k] = soft[idx];
+      vals[k++] = v;
+      if (v > 0.3 * ref && Math.hypot(As[idx], Bs[idx]) > 0.1 * ref) vivid++;
+    }
+    const sorted = vals.subarray(0, k).sort();
+    const softSorted = softVals.subarray(0, k).sort();
+    const at = (list, q) => list[Math.min(k - 1, Math.round(q * (k - 1)))] / ref;
+    const low = at(sorted, 0.05), high = at(sorted, 0.98);
+    const body = Math.min(high, at(softSorted, 0.1));
+    const lift = high - body;
+
+    // A glint is a pixel well above the body AND above its own surroundings: a highlight,
+    // not the lit side of a matte object and not a pale gap beside something dark.
+    // A bright body leaves little room above it, so the step it must clear shrinks with that room.
+    const room = Math.max(0, 1 - body);
+    const glintFloor = (body + Math.max(lift * 0.6, Math.min(0.15, room * 0.6))) * ref;
+    const peakFloor = 0.1 * ref;
+    let glints = 0;
+    for (let i = 0; i < n; i += step) {
+      const idx = comp[i];
+      if (peaks[idx] > peakFloor && Vs[idx] >= glintFloor) glints++;
+    }
+    const glintShare = glints / k;
+
+    const liftT = ramp(lift, 0.07, 0.32);
+    // Highlights are small. When a third of the object "glints", it is a pattern, not a shine.
+    const glintT = ramp(glintShare, 0.004, 0.05) * (1 - ramp(glintShare, 0.2, 0.4));
+    const rangeT = ramp(high - low, 0.38, 0.66);
+    const sceneT = ramp(high - scene.mid / ref, 0.06, 0.34);
+    const vividT = ramp(vivid / k, 0.14, 0.5);
+
+    // Tone alone (a shaded side, a dark hole) stays under the shiny mark: it takes glints or lit colour
+    const highlight = liftT * (0.45 + 0.55 * glintT);
+    const shine = (0.7 * highlight + 0.2 * rangeT * liftT * (0.4 + 0.6 * glintT)) * (0.5 + 0.5 * sceneT)
+      + 0.2 * glintT * sceneT
+      + 0.6 * vividT * (0.35 + 0.65 * sceneT) * (0.5 + 0.5 * liftT);
+    return Math.min(1.5, shine);
+  }
+
+  // Pick best connected component in auto mode: ANY object is eligible, shiny objects get priority.
+  // prefer = { x, y, hold } (normalised) is the target already locked on. Its component gets a head
+  // start so two close scores cannot trade places every frame; hold keeps it whatever the scores say.
+  function selectBestAutoComponent(mask, w, h, bufs, scene, prefer) {
     const visited = new Uint8Array(w * h);
     const queue = new Int32Array(w * h);
     const totalPixels = w * h;
-    let bestComp = null;
-    let bestScore = -1;
-    let bestShiny = 0;
+    const local = localBrightness(bufs.Vs, mask, w, h);
+    let best = null;
+    let bestNear = null;
+
+    let preferIdx = -1;
+    if (prefer) {
+      const px = Math.max(0, Math.min(w - 1, Math.round(prefer.x * w)));
+      const py = Math.max(0, Math.min(h - 1, Math.round(prefer.y * h)));
+      preferIdx = py * w + px;
+    }
 
     for (let i = 0; i < totalPixels; i++) {
       if (mask[i] < 128 || visited[i]) continue;
@@ -192,10 +324,12 @@
       const comp = [];
       let sumX = 0, sumY = 0;
       let borderTouches = 0;
+      let holdsPrefer = false;
 
       while (head < tail) {
         const cur = queue[head++];
         comp.push(cur);
+        if (cur === preferIdx) holdsPrefer = true;
         const cx = cur % w;
         const cy = (cur - cx) / w;
         sumX += cx;
@@ -217,23 +351,24 @@
       const ny = (avgY / h - 0.5) * 2;
       const centerWeight = Math.max(0.22, 1.15 - Math.hypot(nx, ny) * 0.65);
 
-      const borderPenalty = borderTouches > (w + h) * 0.32 ? 0.35 : 1.0;
+      const borderPenalty = 1 - 0.65 * ramp(borderTouches / (w + h), 0.22, 0.42);
       const areaScore = Math.sqrt(Math.min(ratio, 0.45));
-      const shiny = scoreComponentShininess(comp, Ls, As, Bs);
+      const shiny = scoreComponentShininess(comp, bufs, local, scene);
 
-      const score = areaScore * centerWeight * borderPenalty * (1 + shiny * 1.9);
-      if (score > bestScore) {
-        bestScore = score;
-        bestComp = comp;
-        bestShiny = shiny;
-      }
+      const near = Boolean(prefer) && (holdsPrefer || Math.hypot(avgX / w - prefer.x, avgY / h - prefer.y) < 0.12);
+      const score = areaScore * centerWeight * borderPenalty * (1 + shiny * 3.2) * (near ? 1.45 : 1);
+      const entry = { comp, score, shiny };
+      if (!best || score > best.score) best = entry;
+      if (near && (!bestNear || score > bestNear.score)) bestNear = entry;
     }
 
+    const chosen = (prefer && prefer.hold && bestNear) ? bestNear : best;
     const out = new Uint8Array(w * h);
-    if (bestComp) {
-      for (let i = 0; i < bestComp.length; i++) out[bestComp[i]] = 255;
+    if (chosen) {
+      for (let i = 0; i < chosen.comp.length; i++) out[chosen.comp[i]] = 255;
     }
-    return { mask: out, isShiny: bestShiny >= 0.5 };
+    const shine = chosen ? chosen.shiny : 0;
+    return { mask: out, shine, isShiny: shine >= 0.5 };
   }
 
   function computeMaskStats(mask, w, h) {
@@ -262,24 +397,20 @@
     };
   }
 
-  function segmentSubject(imageData, tapNormX = null, tapNormY = null) {
+  // opts.prefer = { x, y, hold }: in auto mode, the target the caller is already locked on
+  function segmentSubject(imageData, tapNormX = null, tapNormY = null, opts = null) {
     const w = imageData.width;
     const h = imageData.height;
-    const data = imageData.data;
-    const { Ls, As, Bs } = buildLabBuffers(data, w, h);
-    const borderSamples = sampleBorderLab(Ls, As, Bs, w, h);
-
-    const dists = new Float32Array(w * h);
-    let maxDist = 0;
-    for (let i = 0; i < w * h; i++) {
-      if (data[i * 4 + 3] < 40) { dists[i] = 0; continue; }
-      const d = minDistToSamples(Ls[i], As[i], Bs[i], borderSamples);
-      dists[i] = d;
-      if (d > maxDist) maxDist = d;
-    }
+    const bufs = labBuffersFor(imageData);
+    const { Ls, As, Bs, Vs } = bufs;
+    const dists = borderDistsFor(imageData, bufs);
+    // The scene's middle brightness, and its white point (floored, so a dark scene is not stretched)
+    const scene = { mid: quantileOf(Vs, 0.5), ref: Math.max(0.55, Math.min(1, quantileOf(Vs, 0.99))) };
+    // A high percentile instead of the single farthest pixel, which changes with every frame of noise
+    const maxDist = quantileOf(dists, 0.995);
 
     let mask = new Uint8Array(w * h);
-    let isShiny = false;
+    let shine = 0;
 
     if (tapNormX != null && tapNormY != null) {
       const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
@@ -364,49 +495,67 @@
 
       const comp = [];
       for (let i = 0; i < mask.length; i++) if (mask[i] >= 128) comp.push(i);
-      isShiny = scoreComponentShininess(comp, Ls, As, Bs) >= 0.5;
+      // The filled mask can take in a dark hole (a mug's handle gap): lift it to the object's own
+      // lower tone before looking for highlights around it
+      const tones = new Float32Array(comp.length);
+      for (let i = 0; i < comp.length; i++) tones[i] = Vs[comp[i]];
+      shine = scoreComponentShininess(comp, bufs, localBrightness(Vs, mask, w, h, quantileOf(tones, 0.25)), scene);
     } else {
       if (maxDist < 0.045) {
-        return { ok: false, reason: 'nothing_shiny', mask, cx: 0.5, cy: 0.5, isShiny: false };
+        return { ok: false, reason: 'nothing_shiny', mask, cx: 0.5, cy: 0.5, isShiny: false, shine: 0 };
       }
 
-      const thresh = Math.max(0.068, Math.min(0.165, maxDist * 0.30));
+      const thresh = Math.max(0.068, Math.min(0.165, maxDist * 0.31));
       for (let i = 0; i < w * h; i++) {
         mask[i] = dists[i] >= thresh ? 255 : 0;
       }
       mask = smoothMask(mask, w, h, Math.max(1, Math.round(w / 220)));
-      const best = selectBestAutoComponent(mask, w, h, Ls, As, Bs);
+      const best = selectBestAutoComponent(mask, w, h, bufs, scene, opts && opts.prefer);
       mask = fillHoles(best.mask, w, h);
-      isShiny = best.isShiny;
+      shine = best.shine;
     }
 
     const stats = computeMaskStats(mask, w, h);
     const ratio = stats.count / (w * h);
 
     if (ratio < 0.006 || ratio > 0.94) {
-      return { ok: false, reason: 'nothing_shiny', mask, coverage: ratio, bbox: stats.bbox, cx: stats.cx, cy: stats.cy, isShiny: false };
+      return { ok: false, reason: 'nothing_shiny', mask, coverage: ratio, bbox: stats.bbox, cx: stats.cx, cy: stats.cy, isShiny: false, shine: 0 };
     }
 
-    return { ok: true, mask, coverage: ratio, bbox: stats.bbox, cx: stats.cx, cy: stats.cy, isShiny };
+    return { ok: true, mask, coverage: ratio, bbox: stats.bbox, cx: stats.cx, cy: stats.cy, isShiny: shine >= 0.5, shine };
   }
 
-  // Intelligent additive tap for Refine: grows a connected part (e.g., an entire picture frame, rim, or handle)
-  // around the tapped point using edge-aware OKLab material similarity and unions it with existingMask.
-  function smartAddRegionAt(imageData, existingMask, tapNormX, tapNormY) {
-    const w = imageData.width;
-    const h = imageData.height;
-    const data = imageData.data;
-    const { Ls, As, Bs } = buildLabBuffers(data, w, h);
-    const borderSamples = sampleBorderLab(Ls, As, Bs, w, h);
-
-    const dists = new Float32Array(w * h);
+  // Fill only the small holes in a mask: specks the growth skipped, not a ring's whole middle
+  function fillSmallHoles(mask, w, h, maxArea) {
+    const seen = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    const out = new Uint8Array(mask);
     for (let i = 0; i < w * h; i++) {
-      if (data[i * 4 + 3] < 40) { dists[i] = 0; continue; }
-      dists[i] = minDistToSamples(Ls[i], As[i], Bs[i], borderSamples);
+      if (mask[i] >= 128 || seen[i]) continue;
+      let head = 0, tail = 0, open = false;
+      queue[tail++] = i;
+      seen[i] = 1;
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        if (cx === 0 || cy === 0 || cx === w - 1 || cy === h - 1) open = true;
+        if (cx > 0) { const n = cur - 1; if (!seen[n] && mask[n] < 128) { seen[n] = 1; queue[tail++] = n; } }
+        if (cx < w - 1) { const n = cur + 1; if (!seen[n] && mask[n] < 128) { seen[n] = 1; queue[tail++] = n; } }
+        if (cy > 0) { const n = cur - w; if (!seen[n] && mask[n] < 128) { seen[n] = 1; queue[tail++] = n; } }
+        if (cy < h - 1) { const n = cur + w; if (!seen[n] && mask[n] < 128) { seen[n] = 1; queue[tail++] = n; } }
+      }
+      if (!open && tail <= maxArea) {
+        for (let k = 0; k < tail; k++) out[queue[k]] = 255;
+      }
     }
+    return out;
+  }
 
-    const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
-    const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
+  // Grow a whole connected part (e.g. an entire picture frame, rim, or handle) around a seed
+  // using edge-aware OKLab material similarity.
+  function growWholePart(bufs, dists, w, h, seedX, seedY) {
+    const { Ls, As, Bs } = bufs;
     const seedIdx = seedY * w + seedX;
     const seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
     const seedBorderDist = dists[seedIdx];
@@ -493,27 +642,212 @@
     if (res.count < 24) {
       res = runGrow(1.35);
     }
-
-    const merged = new Uint8Array(w * h);
-    let added = 0;
-    for (let i = 0; i < w * h; i++) {
-      const had = existingMask && existingMask[i] >= 128;
-      const got = res.grown[i] >= 128;
-      if (had || got) {
-        merged[i] = 255;
-        if (!had && got) added++;
-      }
-    }
-
-    const cleaned = fillHoles(smoothMask(merged, w, h, Math.max(1, Math.round(w / 260))), w, h);
-    return { ok: added > 10 || res.count > 20, mask: cleaned, added };
+    return res;
   }
 
-  function segmentPreview(source, tapNormX = null, tapNormY = null) {
+  // How strongly the colour changes across each pixel, measured over a five-pixel span so that a
+  // soft or anti-aliased edge counts as much as a hard one while gentle shading counts for little.
+  function edgeStrengthFor(imageData, bufs) {
+    if (bufs.edges) return bufs.edges;
+    const w = imageData.width, h = imageData.height;
+    const { Ls, As, Bs } = bufs;
+    const edges = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const up = Math.max(0, y - 2) * w, down = Math.min(h - 1, y + 2) * w;
+      for (let x = 0; x < w; x++) {
+        const l = y * w + Math.max(0, x - 2), r = y * w + Math.min(w - 1, x + 2);
+        const u = up + x, d = down + x;
+        const gx = Math.hypot((Ls[l] - Ls[r]) * 0.8, As[l] - As[r], Bs[l] - Bs[r]);
+        const gy = Math.hypot((Ls[u] - Ls[d]) * 0.8, As[u] - As[d], Bs[u] - Bs[d]);
+        edges[y * w + x] = gx > gy ? gx : gy;
+      }
+    }
+    bufs.edges = edges;
+    return edges;
+  }
+
+  // The growth stops a couple of pixels short of an edge, because the edge is felt from both sides.
+  // Walk the region out over the neighbours that still match it, so it ends on the edge itself.
+  function snapToEdges(region, bufs, w, h, passes = 3) {
+    const { Ls, As, Bs } = bufs;
+    let frontier = [];
+    for (let i = 0; i < region.length; i++) if (region[i]) frontier.push(i);
+    for (let pass = 0; pass < passes && frontier.length; pass++) {
+      const next = [];
+      for (let f = 0; f < frontier.length; f++) {
+        const cur = frontier[f];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        for (let k = 0; k < 4; k++) {
+          const n = k === 0 ? (cx > 0 ? cur - 1 : -1)
+            : k === 1 ? (cx < w - 1 ? cur + 1 : -1)
+            : k === 2 ? (cy > 0 ? cur - w : -1)
+            : (cy < h - 1 ? cur + w : -1);
+          if (n < 0 || region[n]) continue;
+          if (Math.hypot((Ls[cur] - Ls[n]) * 0.8, As[cur] - As[n], Bs[cur] - Bs[n]) < 0.05) {
+            region[n] = 255;
+            next.push(n);
+          }
+        }
+      }
+      frontier = next;
+    }
+    return region;
+  }
+
+  // Add a region to a mask, or take it away. Nothing outside the region changes, so an earlier
+  // edit (a hole tapped out of the middle, say) is never undone by a later one.
+  function applyRegion(baseMask, region, isAdd) {
+    const n = region.length;
+    const out = new Uint8Array(n);
+    let changed = 0;
+    for (let i = 0; i < n; i++) {
+      const had = Boolean(baseMask) && baseMask[i] >= 128;
+      const hit = region[i] >= 128;
+      const keep = isAdd ? (had || hit) : (had && !hit);
+      if (keep) out[i] = 255;
+      if (keep !== had) changed++;
+    }
+    return { mask: out, changed };
+  }
+
+  // One touch on the Refine canvas. The caller decides what the region does (add or remove):
+  //   wholePart(fill)  the entire similar part under the finger, for a plain tap
+  //   regionAt(reach)  only what lies within `reach` pixels of the touch, for a drag. Reach is
+  //                    counted along similar pixels: plain distance through matching material,
+  //                    slower through a different one, and an edge costs a long way to cross.
+  //                    So the selection creeps outward a few rows at a time as the finger moves
+  //                    away, and shrinks again as it comes back.
+  function beginSmartStroke(imageData, tapNormX, tapNormY) {
+    const w = imageData.width;
+    const h = imageData.height;
+    const n = w * h;
+    const bufs = labBuffersFor(imageData);
+    const { Ls, As, Bs } = bufs;
+    const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
+    const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
+    const seedIdx = seedY * w + seedX;
+    const smoothRadius = Math.max(1, Math.round(w / 260));
+
+    // Lazy shortest-path growth from the seed: only as much as the drag has asked for so far
+    let cost = null;
+    let heapIdx, heapCost, heapSize = 0, grownTo = -1;
+    let seedLab, edges;
+
+    const heapPush = (idx, c) => {
+      if (heapSize === heapIdx.length) {
+        const bigIdx = new Int32Array(heapSize * 2); bigIdx.set(heapIdx); heapIdx = bigIdx;
+        const bigCost = new Float32Array(heapSize * 2); bigCost.set(heapCost); heapCost = bigCost;
+      }
+      let i = heapSize++;
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (heapCost[parent] <= c) break;
+        heapIdx[i] = heapIdx[parent]; heapCost[i] = heapCost[parent];
+        i = parent;
+      }
+      heapIdx[i] = idx; heapCost[i] = c;
+    };
+
+    const heapPop = () => {
+      const lastIdx = heapIdx[--heapSize], lastCost = heapCost[heapSize];
+      let i = 0;
+      for (;;) {
+        let child = 2 * i + 1;
+        if (child >= heapSize) break;
+        if (child + 1 < heapSize && heapCost[child + 1] < heapCost[child]) child++;
+        if (heapCost[child] >= lastCost) break;
+        heapIdx[i] = heapIdx[child]; heapCost[i] = heapCost[child];
+        i = child;
+      }
+      heapIdx[i] = lastIdx; heapCost[i] = lastCost;
+    };
+
+    const growTo = (reach) => {
+      if (!cost) {
+        cost = new Float32Array(n).fill(Infinity);
+        heapIdx = new Int32Array(2048);
+        heapCost = new Float32Array(2048);
+        seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
+        edges = edgeStrengthFor(imageData, bufs);
+        cost[seedIdx] = 0;
+        heapPush(seedIdx, 0);
+      }
+      if (reach <= grownTo) return;
+      grownTo = reach;
+      while (heapSize && heapCost[0] <= reach) {
+        const cur = heapIdx[0], c = heapCost[0];
+        heapPop();
+        if (c > cost[cur]) continue;
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const nx = cx + dx;
+            if (nx < 0 || nx >= w) continue;
+            const nIdx = ny * w + nx;
+            const nL = Ls[nIdx], nA = As[nIdx], nB = Bs[nIdx];
+            const edge = edges[nIdx] / 0.085;
+            const unlike = Math.hypot((seedLab.L - nL) * 0.6, seedLab.a - nA, seedLab.b - nB) / 0.22;
+            const step = (dx && dy ? 1.4142 : 1) * (1 + unlike * unlike) + 2 * edge * edge * edge;
+            const next = c + step;
+            if (next < cost[nIdx]) {
+              cost[nIdx] = next;
+              heapPush(nIdx, next);
+            }
+          }
+        }
+      }
+    };
+
+    return {
+      w,
+      h,
+      seedX,
+      seedY,
+      regionAt(reach) {
+        const limit = Math.max(0, Math.min(reach, 4 * (w + h)));
+        growTo(limit);
+        const raw = new Uint8Array(n);
+        let count = 0;
+        for (let i = 0; i < n; i++) if (cost[i] <= limit) { raw[i] = 255; count++; }
+        if (count < 12) return raw;
+        snapToEdges(raw, bufs, w, h);
+        return fillSmallHoles(smoothMask(raw, w, h, smoothRadius), w, h, Math.max(24, Math.round(count * 0.03)));
+      },
+      wholePart(fillAllHoles = true) {
+        const res = growWholePart(bufs, borderDistsFor(imageData, bufs), w, h, seedX, seedY);
+        const smooth = smoothMask(res.grown, w, h, smoothRadius);
+        const mask = fillAllHoles
+          ? fillHoles(smooth, w, h)
+          : fillSmallHoles(smooth, w, h, Math.max(24, Math.round(res.count * 0.03)));
+        return { mask, count: res.count };
+      }
+    };
+  }
+
+  // Intelligent additive tap for Refine: grows a connected part around the tapped point and unions it with existingMask.
+  function smartAddRegionAt(imageData, existingMask, tapNormX, tapNormY) {
+    const part = beginSmartStroke(imageData, tapNormX, tapNormY).wholePart(true);
+    const res = applyRegion(existingMask, part.mask, true);
+    return { ok: res.changed > 10 || part.count > 20, mask: res.mask, added: res.changed };
+  }
+
+  // The matching tap to take a part back out of the selection
+  function smartRemoveRegionAt(imageData, existingMask, tapNormX, tapNormY) {
+    const part = beginSmartStroke(imageData, tapNormX, tapNormY).wholePart(false);
+    const res = applyRegion(existingMask, part.mask, false);
+    return { ok: res.changed > 10, mask: res.mask, removed: res.changed };
+  }
+
+  function segmentPreview(source, tapNormX = null, tapNormY = null, opts = null) {
     const fitted = fitCanvas(source, PREVIEW_DIM);
-    if (!fitted) return { ok: false, mask: null, w: 0, h: 0, cx: 0.5, cy: 0.5, isShiny: false };
+    if (!fitted) return { ok: false, mask: null, w: 0, h: 0, cx: 0.5, cy: 0.5, isShiny: false, shine: 0 };
     const imgData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
-    const res = segmentSubject(imgData, tapNormX, tapNormY);
+    const res = segmentSubject(imgData, tapNormX, tapNormY, opts);
     return { ...res, w: fitted.w, h: fitted.h };
   }
 
@@ -965,6 +1299,9 @@
     fitCanvas,
     segmentSubject,
     smartAddRegionAt,
+    smartRemoveRegionAt,
+    beginSmartStroke,
+    applyRegion,
     segmentPreview,
     drawMaskContourOverlay,
     renderStickerDataUrl,
