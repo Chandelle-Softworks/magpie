@@ -48,6 +48,12 @@
           </svg>
         </button>
       </div>
+
+      <!-- Shown while building -->
+      <div id="build-bar" class="build-bar hidden">
+        <button id="btn-piece-out" class="pill-btn" type="button" disabled>Take out</button>
+        <button id="btn-build-done" class="btn-gold" type="button">Done</button>
+      </div>
     </header>
 
     <!-- Android app only: a newer release is available -->
@@ -84,183 +90,26 @@
 
       <!-- Messy Nest Surface -->
       <div id="nest-canvas" class="nest-canvas" aria-label="Your Magpie nest">
-        <!-- Woven Nest Branches & Feathers Backdrop -->
+        <!-- The woven nest: drawn by nest.js, with the pieces built into it between the two layers of twigs -->
         <div class="nest-environment" id="nest-environment" aria-hidden="true">
-          <svg class="nest-branches-svg" viewBox="0 0 1000 1200" preserveAspectRatio="xMidYMid slice">
-            <defs>
-              <radialGradient id="nestHollow" cx="50%" cy="48%" r="48%">
-                <stop offset="0%" stop-color="#0A1222" stop-opacity="0.72"/>
-                <stop offset="68%" stop-color="#101B30" stop-opacity="0.35"/>
-                <stop offset="100%" stop-color="#080E1A" stop-opacity="0"/>
-              </radialGradient>
-              <linearGradient id="branchDark" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#4A3A2E"/>
-                <stop offset="50%" stop-color="#2F251E"/>
-                <stop offset="100%" stop-color="#1A1513"/>
-              </linearGradient>
-              <linearGradient id="branchMid" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#5E4A3A"/>
-                <stop offset="50%" stop-color="#3E3127"/>
-                <stop offset="100%" stop-color="#271F1A"/>
-              </linearGradient>
-              <linearGradient id="branchLit" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#8B725B"/>
-                <stop offset="50%" stop-color="#5B4839"/>
-                <stop offset="100%" stop-color="#332820"/>
-              </linearGradient>
-              <linearGradient id="featherTeal" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#132238"/>
-                <stop offset="45%" stop-color="#268783"/>
-                <stop offset="82%" stop-color="#205187"/>
-                <stop offset="100%" stop-color="#0E1726"/>
-              </linearGradient>
-              <linearGradient id="featherCream" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#F5EFE2"/>
-                <stop offset="70%" stop-color="#DDD2BC"/>
-                <stop offset="100%" stop-color="#9A9080"/>
-              </linearGradient>
-            </defs>
-
-            <!-- Soft recessed nest hollow -->
-            <ellipse cx="500" cy="590" rx="410" ry="460" fill="url(#nestHollow)"/>
-
-            <!-- Back-layer woven nest ring twigs -->
-            <g fill="none" stroke-linecap="round" opacity="0.68">
-              <path d="M-40 240 C160 110, 460 72, 740 120 C880 144, 980 210, 1060 280" stroke="url(#branchDark)" stroke-width="20"/>
-              <path d="M-60 350 C60 210, 260 115, 520 110 C780 105, 920 185, 1050 360" stroke="url(#branchMid)" stroke-width="12"/>
-              <path d="M-30 130 C210 58, 540 52, 830 98 C930 115, 1005 162, 1065 215" stroke="url(#branchDark)" stroke-width="15"/>
-              <path d="M-40 940 C170 1090, 480 1135, 790 1075 C910 1050, 990 990, 1050 910" stroke="url(#branchDark)" stroke-width="24"/>
-              <path d="M-50 860 C110 1035, 390 1110, 690 1090 C870 1078, 970 1010, 1060 850" stroke="url(#branchMid)" stroke-width="14"/>
-              <path d="M-20 1080 C240 1160, 560 1175, 860 1110 C955 1090, 1020 1040, 1065 980" stroke="url(#branchDark)" stroke-width="16"/>
-              <path d="M62 120 C-15 380, -10 720, 74 1040" stroke="url(#branchDark)" stroke-width="19"/>
-              <path d="M125 90 C28 320, 18 690, 118 1060" stroke="url(#branchMid)" stroke-width="10"/>
-              <path d="M168 150 C68 380, 62 720, 162 1015" stroke="url(#branchDark)" stroke-width="7"/>
-              <path d="M936 130 C1018 400, 1005 740, 922 1045" stroke="url(#branchDark)" stroke-width="20"/>
-              <path d="M882 100 C976 340, 982 700, 878 1070" stroke="url(#branchMid)" stroke-width="10"/>
-              <path d="M836 155 C932 390, 938 715, 842 1010" stroke="url(#branchDark)" stroke-width="7"/>
-            </g>
-
-            <!-- Inner bowl woven twig lattice & fine straw bedding -->
-            <g fill="none" stroke-linecap="round" opacity="0.46">
-              <path d="M150 265 C340 175, 655 170, 848 262" stroke="#6D5742" stroke-width="4.5"/>
-              <path d="M132 330 C300 220, 690 218, 865 326" stroke="#8D7355" stroke-width="3"/>
-              <path d="M142 910 C350 1012, 655 1018, 860 905" stroke="#6D5742" stroke-width="4.5"/>
-              <path d="M168 860 C375 965, 638 968, 838 862" stroke="#9B815F" stroke-width="2.8"/>
-              <path d="M145 310 C92 500, 94 690, 152 880" stroke="#7A624B" stroke-width="3.5"/>
-              <path d="M854 315 C908 505, 904 695, 846 882" stroke="#7A624B" stroke-width="3.5"/>
-              <!-- Golden dried grass & straw wisps -->
-              <path d="M88 220 C175 182, 265 154, 372 162" stroke="#B79A64" stroke-width="2.4"/>
-              <path d="M615 156 C730 148, 830 175, 916 226" stroke="#A98B56" stroke-width="2.2"/>
-              <path d="M92 962 C210 1035, 345 1054, 488 1040" stroke="#B79A64" stroke-width="2.5"/>
-              <path d="M520 1044 C668 1058, 795 1030, 914 958" stroke="#C4A66E" stroke-width="2.3"/>
-              <path d="M58 430 C95 510, 118 598, 92 695" stroke="#A98B56" stroke-width="2"/>
-              <path d="M942 425 C905 512, 886 604, 912 702" stroke="#A98B56" stroke-width="2"/>
-              <path d="M208 214 Q290 190 364 218" stroke="#C9AD76" stroke-width="1.8"/>
-              <path d="M640 212 Q720 188 796 222" stroke="#C9AD76" stroke-width="1.8"/>
-              <path d="M224 962 Q330 996 422 970" stroke="#C9AD76" stroke-width="1.8"/>
-              <path d="M588 972 Q688 998 784 958" stroke="#C9AD76" stroke-width="1.8"/>
-            </g>
-
-            <!-- Mid-layer interlaced branches with moonlit bark highlights & forked sprigs -->
-            <g fill="none" stroke-linecap="round" opacity="0.82">
-              <path d="M-30 1020 C165 980, 340 1095, 580 1082 C760 1072, 910 1015, 1040 960" stroke="url(#branchLit)" stroke-width="9"/>
-              <path d="M40 1075 C250 1040, 440 1125, 680 1060 C820 1022, 940 1048, 1030 1010" stroke="url(#branchMid)" stroke-width="6.5"/>
-              <path d="M-20 170 C190 140, 370 88, 620 128 C780 154, 910 118, 1030 190" stroke="url(#branchLit)" stroke-width="8"/>
-              <path d="M30 225 C175 182, 325 148, 490 154" stroke="url(#branchMid)" stroke-width="5.5"/>
-              <path d="M525 152 C690 146, 845 178, 975 232" stroke="url(#branchMid)" stroke-width="5.5"/>
-              <path d="M80 110 L146 168 M848 134 L790 182 M138 1018 L206 962 M862 1026 L788 972" stroke="#5E4A3A" stroke-width="5.5"/>
-              <path d="M290 108 L345 158 M698 112 L646 162 M310 1062 L368 1014 M682 1066 L628 1016" stroke="#6B5542" stroke-width="4.5"/>
-              <path d="M-10 520 C34 455, 68 380, 52 290" stroke="#534234" stroke-width="5"/>
-              <path d="M1010 580 C962 500, 932 415, 956 320" stroke="#534234" stroke-width="5"/>
-              <path d="M-10 730 C45 790, 92 870, 74 960" stroke="#6A5543" stroke-width="4.5"/>
-              <path d="M1010 760 C958 825, 916 895, 934 975" stroke="#6A5543" stroke-width="4.5"/>
-              <path d="M24 610 L82 574 M28 632 L78 654 M974 596 L916 566 M970 622 L920 648" stroke="#5A4737" stroke-width="3.5"/>
-            </g>
-
-            <!-- Pine needle fans & tiny birch buds -->
-            <g fill="none" stroke="#4A6B46" stroke-width="2" stroke-linecap="round" opacity="0.66">
-              <path d="M184 166 L154 198 M184 166 L176 206 M184 166 L202 200"/>
-              <path d="M814 162 L788 196 M814 162 L812 204 M814 162 L838 196"/>
-              <path d="M196 1012 L166 982 M196 1012 L192 972 M196 1012 L218 982"/>
-              <path d="M806 1014 L782 982 M806 1014 L806 974 M806 1014 L832 984"/>
-              <path d="M74 492 L112 478 M74 492 L114 498 M74 492 L106 516"/>
-              <path d="M926 518 L888 504 M926 518 L886 524 M926 518 L894 542"/>
-            </g>
-
-            <!-- Lichen & moss tufts along branches -->
-            <g opacity="0.64">
-              <ellipse cx="168" cy="144" rx="22" ry="6" transform="rotate(-14 168 144)" fill="#587347"/>
-              <ellipse cx="430" cy="118" rx="26" ry="5.5" transform="rotate(4 430 118)" fill="#4D6942"/>
-              <ellipse cx="786" cy="136" rx="24" ry="6" transform="rotate(11 786 136)" fill="#4F6B43"/>
-              <ellipse cx="68" cy="352" rx="18" ry="5" transform="rotate(76 68 352)" fill="#5E7B4C"/>
-              <ellipse cx="934" cy="704" rx="20" ry="5.5" transform="rotate(-78 934 704)" fill="#537044"/>
-              <ellipse cx="242" cy="1056" rx="28" ry="7" transform="rotate(14 242 1056)" fill="#5E7B4C"/>
-              <ellipse cx="508" cy="1082" rx="24" ry="5.5" transform="rotate(-4 508 1082)" fill="#4B673F"/>
-              <ellipse cx="764" cy="1062" rx="24" ry="6" transform="rotate(-12 764 1062)" fill="#537044"/>
-            </g>
-
-            <!-- Tucked Iridescent Magpie & Cream Down Feathers -->
-            <g class="nest-feathers">
-              <g transform="translate(112, 184) rotate(28)" opacity="0.9">
-                <path d="M0 0 C22 -14, 72 -12, 108 4 C72 16, 22 14, 0 0 Z" fill="url(#featherTeal)"/>
-                <path d="M68 -6 C84 -6, 98 -2, 108 4 C96 8, 82 10, 68 8 Z" fill="#F5EFE2" opacity="0.82"/>
-                <path d="M-14 0 L102 3" stroke="#7AE8DC" stroke-width="1.4" opacity="0.65"/>
-              </g>
-              <g transform="translate(296, 146) rotate(12)" opacity="0.78">
-                <path d="M0 0 C16 -10, 48 -10, 74 2 C50 12, 16 11, 0 0 Z" fill="url(#featherCream)"/>
-                <path d="M-10 0 L68 2" stroke="#B7AA94" stroke-width="1.2"/>
-              </g>
-              <g transform="translate(676, 152) rotate(166)" opacity="0.82">
-                <path d="M0 0 C16 -10, 50 -9, 78 2 C52 12, 16 10, 0 0 Z" fill="url(#featherCream)"/>
-                <path d="M-10 0 L72 2" stroke="#B7AA94" stroke-width="1.2"/>
-              </g>
-              <g transform="translate(856, 174) rotate(148)" opacity="0.84">
-                <path d="M0 0 C18 -11, 58 -10, 90 2 C60 13, 18 11, 0 0 Z" fill="url(#featherTeal)"/>
-                <path d="M-10 0 L84 2" stroke="#62E0D4" stroke-width="1.2" opacity="0.65"/>
-              </g>
-              <g transform="translate(72, 650) rotate(-62)" opacity="0.78">
-                <path d="M0 0 C18 -11, 58 -10, 92 2 C60 13, 18 11, 0 0 Z" fill="url(#featherTeal)"/>
-                <path d="M-12 0 L86 2" stroke="#38BDF8" stroke-width="1.2" opacity="0.62"/>
-              </g>
-              <g transform="translate(106, 974) rotate(-32)" opacity="0.86">
-                <path d="M0 0 C18 -12, 56 -11, 86 2 C58 14, 18 12, 0 0 Z" fill="url(#featherCream)"/>
-                <path d="M-12 0 L80 2" stroke="#B7AA94" stroke-width="1.3"/>
-              </g>
-              <g transform="translate(316, 1044) rotate(-14)" opacity="0.84">
-                <path d="M0 0 C20 -12, 66 -11, 102 3 C68 15, 20 13, 0 0 Z" fill="url(#featherTeal)"/>
-                <path d="M62 -6 C78 -5, 92 -1, 102 3 C90 8, 76 10, 62 8 Z" fill="#F5EFE2" opacity="0.8"/>
-                <path d="M-14 0 L96 3" stroke="#7AE8DC" stroke-width="1.3" opacity="0.65"/>
-              </g>
-              <g transform="translate(534, 1076) rotate(8)" opacity="0.8">
-                <path d="M0 0 C14 -8, 42 -8, 66 2 C44 10, 14 9, 0 0 Z" fill="url(#featherCream)"/>
-                <path d="M-8 0 L62 2" stroke="#A69B87" stroke-width="1.1"/>
-              </g>
-              <g transform="translate(888, 992) rotate(154)" opacity="0.92">
-                <path d="M0 0 C26 -16, 86 -14, 128 4 C86 18, 26 16, 0 0 Z" fill="url(#featherTeal)"/>
-                <path d="M78 -8 C98 -7, 114 -2, 128 4 C112 10, 96 12, 78 10 Z" fill="#F5EFE2" opacity="0.86"/>
-                <path d="M-16 0 L122 3" stroke="#62E0D4" stroke-width="1.5" opacity="0.65"/>
-              </g>
-              <g transform="translate(932, 468) rotate(112)" opacity="0.76">
-                <path d="M0 0 C16 -10, 52 -10, 82 2 C54 12, 16 10, 0 0 Z" fill="url(#featherTeal)"/>
-                <path d="M-10 0 L76 2" stroke="#38BDF8" stroke-width="1.2" opacity="0.6"/>
-              </g>
-              <g transform="translate(920, 826) rotate(132)" opacity="0.78">
-                <path d="M0 0 C14 -9, 46 -8, 72 2 C48 11, 14 10, 0 0 Z" fill="url(#featherCream)"/>
-                <path d="M-10 0 L66 2" stroke="#B7AA94" stroke-width="1.2"/>
-              </g>
-            </g>
-
-            <!-- Subtle ambient glint motes -->
-            <g fill="#F4C430" opacity="0.48">
-              <circle cx="196" cy="238" r="2.2"/>
-              <circle cx="826" cy="284" r="1.8"/>
-              <circle cx="164" cy="842" r="2"/>
-              <circle cx="844" cy="884" r="2.4"/>
-              <circle cx="492" cy="172" r="1.6"/>
-              <circle cx="518" cy="1020" r="1.8"/>
-            </g>
-          </svg>
+          <canvas id="nest-back" class="nest-weave"></canvas>
+          <div id="nest-pieces" class="nest-pieces"></div>
+          <canvas id="nest-front" class="nest-weave"></canvas>
         </div>
+
+        <button id="btn-build" class="build-btn" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M2 12c2 9 18 9 20 0"/><path d="M4 11l16 4M20 11L4 15M8 9l5 10M16 9l-5 10"/>
+          </svg>
+          <span>Build</span>
+        </button>
+
+        <!-- Turns whichever find or nest piece was touched last -->
+        <button id="turn-knob" class="turn-knob hidden" type="button" aria-label="Turn it. Drag round, or use the arrow keys.">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20.5 5v6h-6"/>
+          </svg>
+        </button>
 
         <!-- Perched Watcher Magpie -->
         <button id="nest-watcher" class="nest-watcher hidden" type="button" aria-label="Poke the magpie">
@@ -312,6 +161,9 @@
         <span>Shiny Test</span>
       </button>
     </footer>
+
+    <!-- Building pieces: takes the dock's place while the nest is being built -->
+    <div id="build-tray" class="build-tray hidden" role="group" aria-label="Nest pieces. Tap to weave one in, or drag it where you want it."></div>
 
     <!-- Swooping Naturalist Magpie Flight Layer (Snatch, Drop & Discard Choreography) -->
     <div id="bird-overlay" class="bird-overlay hidden" aria-live="polite">
@@ -479,7 +331,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.9.1 · On-device + Cloud Backup</div>
+            <div class="muted-small">Ooh, Shiny · v0.10.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 
@@ -547,6 +399,7 @@
   <script src="storage.js"></script>
   <script src="cloud.js"></script>
   <script src="flight.js"></script>
+  <script src="nest.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

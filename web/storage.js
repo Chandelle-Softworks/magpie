@@ -51,12 +51,20 @@
   async function deleteFind(id) { return tx('finds', 'readwrite', (s) => s.delete(id)); }
   async function getSetting(key, fallback) { const row = await tx('settings', 'readonly', (s) => s.get(key)); return row ? row.value : fallback; }
   async function setSetting(key, value) { return tx('settings', 'readwrite', (s) => s.put({ key, value })); }
+  // Like finds, pieces built here since the backup was made stay in the nest
+  function joinPieces(here, backup) {
+    const pieces = new Map([...((here && here.pieces) || []), ...(backup.pieces || [])].map((p) => [p.id, p]));
+    return pieces.size ? { ...backup, pieces: [...pieces.values()] } : backup;
+  }
   async function exportAll() {
     return { format: 'magpie-nest-bundle', version: 1, exportedAt: new Date().toISOString(), nests: await getAllNests(), finds: await getAllFinds() };
   }
   async function importAll(bundle) {
     if (!bundle || bundle.format !== 'magpie-nest-bundle' || !Array.isArray(bundle.finds)) throw new Error('Not a valid Magpie nest backup file.');
-    if (Array.isArray(bundle.nests)) for (const n of bundle.nests) await saveNest(n);
+    if (Array.isArray(bundle.nests)) {
+      const here = new Map((await getAllNests()).map((n) => [n.id, n]));
+      for (const n of bundle.nests) await saveNest(joinPieces(here.get(n.id), n));
+    }
     for (const f of bundle.finds) await saveFind(f);
     return { nests: (bundle.nests || []).length, finds: bundle.finds.length };
   }

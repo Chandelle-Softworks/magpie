@@ -37,6 +37,15 @@
     carryingId: null,
     flight: null,
     isRummaging: false,
+    // Building: while on, fingers move nest pieces instead of finds
+    building: false,
+    // The find or piece the turn knob belongs to: { el, get, save }
+    picked: null,
+    // The find or piece under a finger, waiting to see if a second finger joins in to turn it
+    held: null,
+    // Tapped open from the nest; gets the turn knob when its sheet closes
+    lookedAt: null,
+    knobTimer: null,
 
     // Studio state
     studioMode: 'object',
@@ -126,7 +135,7 @@
     state.toastTimer = setTimeout(() => {
       t.classList.add('hidden');
       state.lastUndoAction = null;
-    }, !undoAction ? 2600 : undoAction.type === 'discard' ? 8000 : 5200);
+    }, !undoAction ? 2600 : undoAction.type === 'stash' ? 5200 : 8000);
   }
 
   // Small talk must not replace the way back for something just thrown out
@@ -427,6 +436,7 @@
     const activeNest = state.nests.find((n) => n.id === state.activeNestId) || state.nests[0];
     $('nest-name').textContent = activeNest && activeNest.name !== 'My Nest' ? activeNest.name : 'Magpie';
     $('nest-count').textContent = String(state.finds.length);
+    if (!state.isGridView) renderNestPieces(activeNest);
 
     const { hasSearch, scores, matchCount } = computeGlintScores();
     const statusEl = $('glint-status');
@@ -462,7 +472,9 @@
       $('grid-view').classList.add('hidden');
       $('nest-canvas').classList.remove('hidden');
       renderNestCanvas(hasSearch ? state.finds : visible, hasSearch, scores);
+      drawNest();
     }
+    placeKnob();
   }
 
   function renderNestCanvas(items, hasSearch, scores) {
@@ -491,7 +503,14 @@
         el.dataset.id = find.id;
         el.dataset.ver = String(find.updatedAt || find.createdAt);
         el.appendChild(buildFindVisual(find));
-        attachNestItemInteractions(el, find, canvas);
+        attachHandling(el, {
+          get: () => state.finds.find((f) => f.id === find.id) || find,
+          save: (f) => { MagpieStore.saveFind(f); queueCloudBackup(); },
+          raise: (f) => { f.zIndex = ++state.maxZ; el.style.zIndex = String(f.zIndex); },
+          tap: (f, handle) => { openInspector(f.id); state.lookedAt = handle; },
+          fling: (f, vx, vy) => flingOut(el, f, vx, vy),
+          margin: { x: 0.08, y: 0.1 }
+        });
         canvas.appendChild(el);
       } else {
         const ver = String(find.updatedAt || find.createdAt);
@@ -517,13 +536,11 @@
 
       const px = Math.round((find.x ?? 0.5) * cw);
       const py = Math.round((find.y ?? 0.5) * ch);
-      const angle = find.angle ?? 0;
-      const scale = find.scale ?? 1;
 
       el.style.left = `${px}px`;
       el.style.top = `${py}px`;
       el.style.zIndex = String(find.zIndex || 10);
-      el.style.transform = `translate(-50%, -50%) rotate(${angle}deg) scale(${scale})`;
+      el.style.transform = restingPose(find);
 
       if (state.justStashedId === find.id) {
         state.justStashedId = null;
@@ -534,93 +551,363 @@
     }
   }
 
-  function attachNestItemInteractions(el, findRef, canvas) {
-    let startX = 0, startY = 0, origPx = 0, origPy = 0;
-    let moved = false;
-    let activePointerId = null;
-    let trail = [];
-    let heldX = 0, heldY = 0;
+  function restingPose(thing, lift = 1) {
+    return `translate(-50%, -50%) rotate(${thing.angle ?? 0}deg) scale(${(thing.scale ?? 1) * lift})`;
+  }
 
-    const getFind = () => state.finds.find((f) => f.id === findRef.id) || findRef;
+  // Moving, turning, resizing and flinging, the same for finds and for the pieces the nest is built from.
+  // One finger moves it. A second finger anywhere turns and resizes it. Shift + wheel turns, wheel resizes.
+  function attachHandling(el, { get, save, raise, tap, fling, margin }) {
+    const canvas = $('nest-canvas');
+    const fingers = new Map();
+    let start = null, moved = false, trail = [], held = { x: 0, y: 0 }, thing = null;
+
+    // Movement is measured from here; starts over whenever a finger joins or leaves
+    const rebase = () => {
+      start = { at: [...fingers.values()].map((p) => ({ ...p })), x: held.x, y: held.y, angle: thing.angle ?? 0, scale: thing.scale ?? 1 };
+      trail = [];
+    };
+
+    const join = (e) => {
+      if (fingers.size >= 2) return;
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      rebase();
+    };
 
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       e.stopPropagation();
-      const find = getFind();
-      activePointerId = e.pointerId;
-      el.setPointerCapture(e.pointerId);
-      startX = e.clientX;
-      startY = e.clientY;
+      if (state.held && state.held.el.isConnected) return;
+      fingers.clear();
+      thing = get();
+      hideKnob();
       const rect = canvas.getBoundingClientRect();
-      origPx = (find.x ?? 0.5) * rect.width;
-      origPy = (find.y ?? 0.5) * rect.height;
+      held = { x: (thing.x ?? 0.5) * rect.width, y: (thing.y ?? 0.5) * rect.height };
       moved = false;
-      heldX = origPx;
-      heldY = origPy;
+      state.held = { el, join };
+      join(e);
       trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
-
-      state.maxZ++;
-      find.zIndex = state.maxZ;
-      el.style.zIndex = String(find.zIndex);
+      raise(thing);
       el.classList.add('dragging');
-      el.style.transform = `translate(-50%, -50%) rotate(${find.angle ?? 0}deg) scale(${(find.scale ?? 1) * 1.07})`;
+      el.style.transform = restingPose(thing, 1.07);
     });
 
     el.addEventListener('pointermove', (e) => {
-      if (activePointerId !== e.pointerId) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      if (Math.hypot(dx, dy) > 6) moved = true;
-      if (!moved) return;
-
-      trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
-      if (trail.length > 40) trail.shift();
-      // It follows the finger right to the rim; letting go decides whether it stays
-      heldX = origPx + dx;
-      heldY = origPy + dy;
-      el.style.left = `${Math.round(heldX)}px`;
-      el.style.top = `${Math.round(heldY)}px`;
+      const finger = fingers.get(e.pointerId);
+      if (!finger) return;
+      finger.x = e.clientX;
+      finger.y = e.clientY;
+      const now = [...fingers.values()];
+      if (now.length === 2) {
+        const { turn, zoom, dx, dy } = MagpieNest.twist(start.at[0], start.at[1], now[0], now[1]);
+        moved = true;
+        thing.angle = MagpieNest.normalAngle(start.angle + turn);
+        thing.scale = MagpieNest.clampScale(start.scale * zoom);
+        held = { x: start.x + dx, y: start.y + dy };
+        el.style.transform = restingPose(thing, 1.07);
+      } else {
+        const dx = finger.x - start.at[0].x, dy = finger.y - start.at[0].y;
+        if (Math.hypot(dx, dy) > 6) moved = true;
+        if (!moved) return;
+        trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+        if (trail.length > 40) trail.shift();
+        // It follows the finger right to the rim; letting go decides whether it stays
+        held = { x: start.x + dx, y: start.y + dy };
+      }
+      el.style.left = `${Math.round(held.x)}px`;
+      el.style.top = `${Math.round(held.y)}px`;
     });
 
     const finish = (e, cancelled) => {
-      if (activePointerId !== e.pointerId) return;
-      activePointerId = null;
-      const find = getFind();
+      if (!fingers.delete(e.pointerId)) return;
+      if (fingers.size) { rebase(); return; }
+      state.held = null;
+      el.classList.remove('dragging');
       if (moved) {
         const rect = canvas.getBoundingClientRect();
         const { vx, vy } = MagpieFlight.releaseVelocity(trail, e.timeStamp);
-        if (!cancelled && MagpieFlight.clearsRim(heldX, heldY, vx, vy, rect.width, rect.height)) {
-          flingOut(el, find, vx, vy);
+        if (!cancelled && MagpieFlight.clearsRim(held.x, held.y, vx, vy, rect.width, rect.height)) {
+          fling(thing, vx, vy);
           return;
         }
-        find.x = Math.max(0.08, Math.min(0.92, heldX / rect.width));
-        find.y = Math.max(0.1, Math.min(0.9, heldY / rect.height));
+        thing.x = Math.max(margin.x, Math.min(1 - margin.x, held.x / rect.width));
+        thing.y = Math.max(margin.y, Math.min(1 - margin.y, held.y / rect.height));
         el.classList.add('settling');
-        el.style.left = `${Math.round(find.x * rect.width)}px`;
-        el.style.top = `${Math.round(find.y * rect.height)}px`;
+        el.style.left = `${Math.round(thing.x * rect.width)}px`;
+        el.style.top = `${Math.round(thing.y * rect.height)}px`;
         setTimeout(() => el.classList.remove('settling'), 280);
       }
-      el.classList.remove('dragging');
-      el.style.transform = `translate(-50%, -50%) rotate(${find.angle ?? 0}deg) scale(${find.scale ?? 1})`;
-      if (moved) {
-        MagpieStore.saveFind(find);
-        queueCloudBackup();
-      } else {
-        openInspector(find.id);
-      }
+      el.style.transform = restingPose(thing);
+      if (moved) save(thing);
+      if (moved || state.building) pick({ el, get, save });
+      if (!moved && tap && !cancelled) tap(thing, { el, get, save });
     };
     el.addEventListener('pointerup', (e) => finish(e, false));
     el.addEventListener('pointercancel', (e) => finish(e, true));
+    // Keep the browser's own gestures out of it. Otherwise the tap that opens a sheet goes on to click
+    // whatever the sheet put under the finger, and the first tap after a flick is swallowed.
+    el.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (document.activeElement) document.activeElement.blur();
+    }, { passive: false });
 
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const find = getFind();
-      if (e.shiftKey) find.angle = ((find.angle || 0) + (e.deltaY > 0 ? 7 : -7)) % 360;
-      else find.scale = Math.max(0.55, Math.min(1.85, (find.scale || 1) + (e.deltaY > 0 ? -0.07 : 0.07)));
-      el.style.transform = `translate(-50%, -50%) rotate(${find.angle || 0}deg) scale(${find.scale || 1})`;
-      MagpieStore.saveFind(find);
-      queueCloudBackup();
+      const t = get(), delta = e.deltaY || e.deltaX;
+      if (e.shiftKey) t.angle = MagpieNest.normalAngle((t.angle || 0) + (delta > 0 ? 7 : -7));
+      else t.scale = MagpieNest.clampScale((t.scale || 1) + (delta > 0 ? -0.07 : 0.07));
+      el.style.transform = restingPose(t);
+      save(t);
+      placeKnob();
     }, { passive: false });
+  }
+
+  // ---- The turn knob ----
+  function pick(picked) {
+    if (state.picked) state.picked.el.classList.remove('picked');
+    state.picked = picked;
+    picked.el.classList.add('picked');
+    $('btn-piece-out').disabled = !state.building;
+    placeKnob();
+    restKnob();
+  }
+
+  function hideKnob() {
+    clearTimeout(state.knobTimer);
+    if (state.picked) state.picked.el.classList.remove('picked');
+    state.picked = null;
+    $('turn-knob').classList.add('hidden');
+    $('btn-piece-out').disabled = true;
+  }
+
+  // Outside building it goes away by itself, so it never sits on top of the finds
+  function restKnob() {
+    clearTimeout(state.knobTimer);
+    if (!state.building) state.knobTimer = setTimeout(hideKnob, 6000);
+  }
+
+  function placeKnob() {
+    const p = state.picked;
+    if (!p) return;
+    if (!p.el.isConnected || state.isGridView || state.isRummaging) { hideKnob(); return; }
+    const thing = p.get(), canvas = $('nest-canvas');
+    const w = canvas.clientWidth, h = canvas.clientHeight, room = 24;
+    const x = (thing.x ?? 0.5) * w, y = (thing.y ?? 0.5) * h;
+    const reach = (p.el.offsetHeight / 2) * (thing.scale ?? 1) + 34;
+    const up = ((thing.angle ?? 0) * Math.PI) / 180;
+    let kx = x + Math.sin(up) * reach, ky = y - Math.cos(up) * reach;
+    // No room above it: hang the knob off the other side
+    if (kx < room || kx > w - room || ky < room || ky > h - room) { kx = 2 * x - kx; ky = 2 * y - ky; }
+    const knob = $('turn-knob');
+    knob.style.left = `${Math.max(room, Math.min(w - room, kx))}px`;
+    knob.style.top = `${Math.max(room, Math.min(h - room, ky))}px`;
+    knob.classList.remove('hidden');
+  }
+
+  function bindKnob() {
+    const knob = $('turn-knob');
+    let turning = null;
+    knob.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      const p = state.picked;
+      if (!p || turning) return;
+      clearTimeout(state.knobTimer);
+      const rect = $('nest-canvas').getBoundingClientRect(), thing = p.get();
+      const cx = rect.left + (thing.x ?? 0.5) * rect.width, cy = rect.top + (thing.y ?? 0.5) * rect.height;
+      const bearing = (ev) => (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI;
+      turning = { id: e.pointerId, p, thing, bearing, from: bearing(e), angle: thing.angle ?? 0, rect, kx: knob.offsetLeft + 22 - e.clientX, ky: knob.offsetTop + 22 - e.clientY };
+      try { knob.setPointerCapture(e.pointerId); } catch (_) {}
+      p.el.classList.add('dragging');
+    });
+    knob.addEventListener('pointermove', (e) => {
+      if (!turning || e.pointerId !== turning.id) return;
+      turning.thing.angle = MagpieNest.snapAngle(turning.angle + turning.bearing(e) - turning.from);
+      turning.p.el.style.transform = restingPose(turning.thing);
+      knob.style.left = `${e.clientX + turning.kx}px`;
+      knob.style.top = `${e.clientY + turning.ky}px`;
+    });
+    const letGo = (e) => {
+      if (!turning || e.pointerId !== turning.id) return;
+      const { p, thing } = turning;
+      turning = null;
+      p.el.classList.remove('dragging');
+      p.save(thing);
+      haptic('tap');
+      placeKnob();
+      restKnob();
+    };
+    knob.addEventListener('pointerup', letGo);
+    knob.addEventListener('pointercancel', letGo);
+    knob.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5 }[e.key];
+      if (!step || !state.picked) return;
+      e.preventDefault();
+      const { el, get, save } = state.picked, thing = get();
+      thing.angle = MagpieNest.normalAngle((thing.angle ?? 0) + step);
+      el.style.transform = restingPose(thing);
+      save(thing);
+      placeKnob();
+      restKnob();
+    });
+
+    // A second finger joins whatever is already held, wherever it lands
+    const canvas = $('nest-canvas');
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!state.held || !state.held.el.isConnected) return;
+      e.stopPropagation();
+      state.held.join(e);
+    }, true);
+    canvas.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) hideKnob(); });
+  }
+
+  // ---- The nest and what it is built from ----
+  let drawnNest = '';
+  function drawNest() {
+    const canvas = $('nest-canvas'), w = canvas.clientWidth, h = canvas.clientHeight;
+    const key = `${state.activeNestId} ${w}x${h}`;
+    if (!w || !h || key === drawnNest) return;
+    drawnNest = key;
+    MagpieNest.paint($('nest-back'), $('nest-front'), w, h, MagpieNest.hash(state.activeNestId));
+  }
+
+  function activeNest() {
+    return state.nests.find((n) => n.id === state.activeNestId) || state.nests[0];
+  }
+
+  function saveNestPieces(nest) {
+    MagpieStore.saveNest(nest);
+    queueCloudBackup();
+  }
+
+  function renderNestPieces(nest) {
+    const layer = $('nest-pieces');
+    // Looked up each time, because restoring a backup swaps the nest objects
+    const home = () => state.nests.find((n) => n.id === nest.id) || nest;
+    // A piece from a newer version is left out of the drawing but kept in the nest
+    const pieces = ((nest && nest.pieces) || []).filter((p) => MagpieNest.isPiece(p.kind));
+    const ids = new Set(pieces.map((p) => p.id));
+    const shown = new Map();
+    for (const el of [...layer.children]) {
+      if (ids.has(el.dataset.id)) shown.set(el.dataset.id, el);
+      else el.remove();
+    }
+    pieces.forEach((piece, i) => {
+      let el = shown.get(piece.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'nest-piece';
+        el.dataset.id = piece.id;
+        el.innerHTML = MagpieNest.pieceSvg(piece.kind, piece.seed);
+        const get = () => (home().pieces || []).find((p) => p.id === piece.id) || piece;
+        attachHandling(el, {
+          get,
+          save: () => saveNestPieces(home()),
+          raise: (p) => {
+            const own = home();
+            own.pieces = [...own.pieces.filter((other) => other.id !== p.id), p];
+            const order = new Map(own.pieces.map((other, z) => [other.id, z]));
+            for (const other of layer.children) other.style.zIndex = String(order.get(other.dataset.id));
+          },
+          fling: (p, vx, vy) => { throwOff(el, p, vx, vy); takeOutPiece(p.id); },
+          margin: { x: 0.02, y: 0.02 }
+        });
+        layer.appendChild(el);
+      }
+      el.style.left = `${(piece.x ?? 0.5) * 100}%`;
+      el.style.top = `${(piece.y ?? 0.5) * 100}%`;
+      el.style.zIndex = String(i);
+      el.style.transform = restingPose(piece);
+    });
+  }
+
+  function addPiece(kind, spot) {
+    const nest = activeNest();
+    const canvas = $('nest-canvas');
+    const piece = {
+      id: 'piece-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+      kind, seed: Math.floor(Math.random() * 1e9), scale: 1,
+      ...(spot || MagpieNest.rimSpot(nest.pieces || [], canvas.clientWidth, canvas.clientHeight))
+    };
+    nest.pieces = [...(nest.pieces || []), piece];
+    render();
+    return $('nest-pieces').querySelector(`[data-id="${piece.id}"]`);
+  }
+
+  function takeOutPiece(id) {
+    const nest = activeNest();
+    const piece = (nest.pieces || []).find((p) => p.id === id);
+    if (!piece) return;
+    nest.pieces = nest.pieces.filter((p) => p.id !== id);
+    hideKnob();
+    render();
+    saveNestPieces(nest);
+    const last = state.lastUndoAction;
+    const pieces = last && last.type === 'piece' && last.nestId === nest.id ? [...last.pieces, piece] : [piece];
+    showToast(pieces.length > 1 ? `${pieces.length} pieces out.` : 'Out it goes.', { type: 'piece', nestId: nest.id, pieces });
+  }
+
+  function setBuilding(on) {
+    finishFlight();
+    hideKnob();
+    state.building = on;
+    $('app').classList.toggle('building', on);
+    $('build-bar').classList.toggle('hidden', !on);
+    $('build-tray').classList.toggle('hidden', !on);
+    if (on && !tossUndoShowing()) showToast('Tap a piece, or drag it in.');
+    render();
+  }
+
+  function bindBuilding() {
+    const tray = $('build-tray');
+    for (const kind of MagpieNest.kinds) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'piece-chip';
+      chip.innerHTML = `${MagpieNest.pieceSvg(kind, 7)}<span>${MagpieNest.label(kind)}</span>`;
+      let from = null, dragged = false;
+
+      // Pulled up out of the tray it comes along under the finger; sideways scrolls the tray
+      chip.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        dragged = false;
+        from = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      });
+      chip.addEventListener('pointermove', (e) => {
+        if (!from || e.pointerId !== from.id || from.y - e.clientY < 12) return;
+        from = null;
+        dragged = true;
+        const rect = $('nest-canvas').getBoundingClientRect();
+        const el = addPiece(kind, { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height, angle: Math.round((Math.random() - 0.5) * 50) });
+        saveNestPieces(activeNest());
+        // Hand the finger over to the new piece, which takes it from here
+        el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY, button: 0, bubbles: true }));
+      });
+      chip.addEventListener('pointerup', () => { from = null; });
+      chip.addEventListener('pointercancel', () => { from = null; });
+      chip.addEventListener('click', (e) => {
+        if (dragged && e.detail) return;
+        const nest = activeNest();
+        const el = addPiece(kind);
+        saveNestPieces(nest);
+        haptic('stash');
+        const get = () => nest.pieces.find((p) => p.id === el.dataset.id);
+        pick({ el, get, save: () => saveNestPieces(nest) });
+        if (!state.reduceMotion) {
+          const pose = el.style.transform;
+          el.animate([
+            { transform: `translateY(-46px) ${pose} scale(1.15)`, opacity: 0, easing: 'cubic-bezier(0.5, 0, 0.9, 0.6)' },
+            { transform: `translateY(0) ${pose} scale(1.05, 0.92)`, opacity: 1, offset: 0.7, easing: 'ease-out' },
+            { transform: `translateY(0) ${pose}`, opacity: 1 }
+          ], { duration: 340 });
+        }
+      });
+      tray.appendChild(chip);
+    }
+    $('btn-build').addEventListener('click', () => setBuilding(true));
+    $('btn-build-done').addEventListener('click', () => setBuilding(false));
+    $('btn-piece-out').addEventListener('click', () => { if (state.picked) takeOutPiece(state.picked.el.dataset.id); });
+    new ResizeObserver(() => { if (!state.held && !state.isGridView) render(); }).observe($('nest-canvas'));
   }
 
   function renderGridView(hasSearch, scores) {
@@ -702,7 +989,7 @@
     if (!acc) return;
     if (Math.hypot(acc.x || 0, acc.y || 0, acc.z || 0) > 24 && Date.now() - lastShakeTime > 1600) {
       lastShakeTime = Date.now();
-      if ($('studio-modal').classList.contains('hidden')) rummageNest();
+      if ($('studio-modal').classList.contains('hidden') && !state.building) rummageNest();
     }
   });
 
@@ -1295,8 +1582,8 @@
     queueCloudBackup();
   }
 
-  // Flicked over the rim: no questions, it sails off the way it was thrown
-  function flingOut(el, find, vx, vy) {
+  // It sails off the way it was thrown
+  function throwOff(el, find, vx, vy) {
     haptic('rummage');
     if (!state.reduceMotion) {
       const rect = el.getBoundingClientRect();
@@ -1315,6 +1602,11 @@
       played(anim, duration).then(() => flung.remove());
       nudgeWatcher();
     }
+  }
+
+  // Flicked over the rim: no questions asked
+  function flingOut(el, find, vx, vy) {
+    throwOff(el, find, vx, vy);
     tossOut(find, DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)]);
   }
 
@@ -1359,6 +1651,7 @@
     const find = state.finds.find((f) => f.id === id);
     if (!find) return;
     state.inspectingFindId = id;
+    state.lookedAt = null;
     state.selectedSwatch = null;
     $('swatch-detail').classList.add('hidden');
 
@@ -1454,6 +1747,9 @@
   }
 
   function bindEvents() {
+    bindKnob();
+    bindBuilding();
+
     $('nest-watcher').addEventListener('click', () => {
       nudgeWatcher();
       haptic('tap');
@@ -1778,7 +2074,11 @@
       const find = state.finds.find((f) => f.id === state.inspectingFindId);
       if (find) discardFindWithAnimation(find);
     });
-    $('btn-insp-close').addEventListener('click', closeInspector);
+    $('btn-insp-close').addEventListener('click', () => {
+      const looked = state.lookedAt;
+      closeInspector();
+      if (looked && looked.el.isConnected && !state.isGridView) pick(looked);
+    });
 
     $('btn-toast-undo').addEventListener('click', async () => {
       const act = state.lastUndoAction;
@@ -1789,6 +2089,12 @@
         state.finds = state.finds.filter((f) => f.id !== act.findId);
         await MagpieStore.deleteFind(act.findId);
         queueCloudBackup();
+        render();
+      } else if (act.type === 'piece') {
+        const nest = state.nests.find((n) => n.id === act.nestId);
+        if (!nest) return;
+        nest.pieces = [...(nest.pieces || []), ...act.pieces];
+        saveNestPieces(nest);
         render();
       } else if (act.type === 'discard') {
         const now = Date.now();
