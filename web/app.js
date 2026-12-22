@@ -33,6 +33,9 @@
     toastTimer: null,
     maxZ: 10,
     justStashedId: null,
+    // A find in the magpie's beak: already saved, but not shown in the nest until she drops it
+    carryingId: null,
+    flight: null,
     isRummaging: false,
 
     // Studio state
@@ -123,7 +126,12 @@
     state.toastTimer = setTimeout(() => {
       t.classList.add('hidden');
       state.lastUndoAction = null;
-    }, undoAction ? 5200 : 2600);
+    }, !undoAction ? 2600 : undoAction.type === 'discard' ? 8000 : 5200);
+  }
+
+  // Small talk must not replace the way back for something just thrown out
+  function tossUndoShowing() {
+    return Boolean(state.lastUndoAction && state.lastUndoAction.type === 'discard');
   }
 
   function showBirdMoment(line, durationMs = 920, carriedPayload = null, variant = 'stash') {
@@ -164,6 +172,162 @@
         resolve();
       }, state.reduceMotion ? Math.min(420, durationMs) : durationMs);
     });
+  }
+
+  // ---- Drop-off flight ----
+  const BIRD_WIDTH = 210;
+  const BIRD_HEIGHT = BIRD_WIDTH * 251 / 346;
+  // Beak tip from the middle of the swoop artwork, which faces left
+  const BEAK = { x: -0.43 * BIRD_WIDTH, y: 0.29 * BIRD_HEIGHT };
+  const LOOT_SIZE = 88;
+  const DROP_HEIGHT = 54;
+
+  // A hidden page can pause animations, so never wait on one for longer than it should take
+  function played(anim, ms) {
+    return Promise.race([anim.finished.catch(() => {}), new Promise((r) => setTimeout(r, ms + 200))]);
+  }
+
+  function findElement(id) {
+    return document.querySelector(`${state.isGridView ? '#grid-view .grid-card' : '#nest-canvas .nest-item'}[data-id="${id}"]`);
+  }
+
+  function nudgeWatcher() {
+    const w = $('nest-watcher');
+    w.classList.remove('poked');
+    void w.offsetWidth;
+    w.classList.add('poked');
+  }
+
+  // Ends a flight early with everything where it belongs
+  function finishFlight() {
+    if (state.flight) state.flight.finish();
+  }
+
+  // She carries a find in, drops it on its spot, then flies back to her perch.
+  // The find is already saved, so closing the app mid-flight loses nothing.
+  async function carryToNest(find, onDrop) {
+    finishFlight();
+    state.carryingId = find.id;
+    render();
+    const watcher = $('nest-watcher');
+    const layer = $('flight-layer');
+    let flyer = null;
+    let dropped = false;
+
+    const drop = () => {
+      if (dropped) return;
+      dropped = true;
+      if (state.carryingId === find.id) state.carryingId = null;
+      const el = findElement(find.id);
+      if (el) {
+        el.classList.remove('carried');
+        if (!state.reduceMotion) {
+          const base = el.classList.contains('nest-item') ? el.style.transform : '';
+          el.animate([
+            { transform: `translateY(${-DROP_HEIGHT}px) ${base} scale(0.6)`, easing: 'cubic-bezier(0.5, 0, 0.9, 0.6)' },
+            { transform: `translateY(0) ${base} scale(1.05, 0.94)`, offset: 0.5, easing: 'ease-out' },
+            { transform: `translateY(-12px) ${base} scale(1)`, offset: 0.74, easing: 'ease-in' },
+            { transform: `translateY(0) ${base} scale(1)` }
+          ], { duration: 460 });
+          if (!state.isGridView) setTimeout(() => spawnLandingGlint(parseFloat(el.style.left), parseFloat(el.style.top)), 220);
+        }
+      }
+      haptic('stash');
+      if (onDrop) onDrop();
+    };
+
+    if (state.reduceMotion) {
+      await showBirdMoment('Ooh, shiny.', 420, find, 'stash');
+      drop();
+      return;
+    }
+
+    const el = findElement(find.id);
+    if (!el) { drop(); return; }
+    if (state.isGridView) el.scrollIntoView({ block: 'nearest' });
+
+    const flight = {
+      over: false,
+      finish() {
+        if (flight.over) return;
+        flight.over = true;
+        if (state.flight === flight) state.flight = null;
+        if (flyer) flyer.remove();
+        watcher.classList.remove('away');
+        drop();
+      }
+    };
+    state.flight = flight;
+
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const spot = el.getBoundingClientRect();
+    const target = { x: spot.left + spot.width / 2, y: spot.top + spot.height / 2 };
+    const hover = { x: target.x - BEAK.x, y: target.y - DROP_HEIGHT - LOOT_SIZE / 2 - BEAK.y };
+    const start = { x: vw + BIRD_WIDTH, y: Math.min(vh * 0.8, hover.y + vh * 0.35) };
+
+    flyer = document.createElement('div');
+    flyer.className = 'flyer';
+    flyer.innerHTML = '<div class="flyer-turn"><img src="icons/magpie-swoop.svg" alt="" class="flyer-bird" /></div><div class="flyer-loot"></div>';
+    flyer.style.width = `${BIRD_WIDTH}px`;
+    flyer.style.height = `${BIRD_HEIGHT}px`;
+    const loot = flyer.querySelector('.flyer-loot');
+    loot.style.left = `${BIRD_WIDTH / 2 + BEAK.x}px`;
+    loot.style.top = `${BIRD_HEIGHT / 2 + BEAK.y}px`;
+    if (find.kind === 'color') {
+      const chip = document.createElement('div');
+      chip.className = 'flyer-chip';
+      const swatch = document.createElement('span');
+      swatch.style.background = find.hex || '#F4C430';
+      chip.appendChild(swatch);
+      loot.appendChild(chip);
+    } else {
+      const img = document.createElement('img');
+      img.src = find.stickerDataUrl;
+      img.alt = '';
+      loot.appendChild(img);
+    }
+    watcher.classList.remove('landed', 'poked');
+    watcher.classList.add('away');
+    layer.appendChild(flyer);
+
+    const fly = (points, pose, timing) => played(flyer.animate(points.map((p, i) => {
+      const { scale = 1, tilt = 0 } = pose(i / (points.length - 1));
+      return { transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) rotate(${tilt}deg) scale(${scale})` };
+    }), { fill: 'forwards', ...timing }), timing.duration);
+
+    // In, with the find swinging from her beak
+    await fly(
+      MagpieFlight.arc(start, { x: (start.x + hover.x) / 2, y: hover.y - 40 }, hover),
+      (k) => ({ scale: 0.8 + 0.2 * k, tilt: 14 * (1 - k) }),
+      { duration: 820, easing: 'cubic-bezier(0.3, 0.1, 0.3, 1)' }
+    );
+    if (flight.over) return;
+
+    // Let go, lift a little with the weight gone, and turn for home
+    loot.remove();
+    drop();
+    const rise = { x: hover.x + 6, y: hover.y - 22 };
+    flyer.querySelector('.flyer-turn').animate(
+      [{ transform: 'scaleX(1)' }, { transform: 'scaleX(-1)' }],
+      { duration: 200, delay: 170, fill: 'forwards', easing: 'ease-in-out' }
+    );
+    await fly([hover, rise], () => ({}), { duration: 370, easing: 'ease-out' });
+    if (flight.over) return;
+
+    // Back to her perch, or off the top corner when the perch isn't showing
+    const perch = watcher.getBoundingClientRect();
+    const home = perch.width
+      ? { x: perch.left + perch.width / 2, y: perch.top + perch.height / 2 }
+      : { x: vw + BIRD_WIDTH, y: -BIRD_HEIGHT };
+    const homeScale = perch.width ? perch.width / BIRD_WIDTH : 0.7;
+    await fly(
+      MagpieFlight.arc(rise, { x: (rise.x + home.x) / 2, y: Math.max(rise.y, home.y) + 30 }, home),
+      (k) => ({ scale: 1 + (homeScale - 1) * k, tilt: -12 * Math.sin(Math.PI * k) }),
+      { duration: 680, easing: 'cubic-bezier(0.45, 0, 0.3, 1)' }
+    );
+    if (flight.over) return;
+    flight.finish();
+    watcher.classList.add('landed');
   }
 
   function spawnLandingGlint(px, py) {
@@ -341,6 +505,7 @@
       el.classList.toggle('mine-tier', find.level === 'mine');
       el.classList.toggle('very-shiny-tier', find.level === 'very_shiny');
       el.classList.toggle('rummaging', state.isRummaging);
+      el.classList.toggle('carried', state.carryingId === find.id);
 
       if (hasSearch) {
         const info = scores.get(find.id);
@@ -373,6 +538,8 @@
     let startX = 0, startY = 0, origPx = 0, origPy = 0;
     let moved = false;
     let activePointerId = null;
+    let trail = [];
+    let heldX = 0, heldY = 0;
 
     const getFind = () => state.finds.find((f) => f.id === findRef.id) || findRef;
 
@@ -388,6 +555,9 @@
       origPx = (find.x ?? 0.5) * rect.width;
       origPy = (find.y ?? 0.5) * rect.height;
       moved = false;
+      heldX = origPx;
+      heldY = origPy;
+      trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
 
       state.maxZ++;
       find.zIndex = state.maxZ;
@@ -403,20 +573,33 @@
       if (Math.hypot(dx, dy) > 6) moved = true;
       if (!moved) return;
 
-      const find = getFind();
-      const rect = canvas.getBoundingClientRect();
-      const nx = Math.max(0.08, Math.min(0.92, (origPx + dx) / rect.width));
-      const ny = Math.max(0.1, Math.min(0.9, (origPy + dy) / rect.height));
-      find.x = nx;
-      find.y = ny;
-      el.style.left = `${Math.round(nx * rect.width)}px`;
-      el.style.top = `${Math.round(ny * rect.height)}px`;
+      trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+      if (trail.length > 40) trail.shift();
+      // It follows the finger right to the rim; letting go decides whether it stays
+      heldX = origPx + dx;
+      heldY = origPy + dy;
+      el.style.left = `${Math.round(heldX)}px`;
+      el.style.top = `${Math.round(heldY)}px`;
     });
 
-    const finish = (e) => {
+    const finish = (e, cancelled) => {
       if (activePointerId !== e.pointerId) return;
       activePointerId = null;
       const find = getFind();
+      if (moved) {
+        const rect = canvas.getBoundingClientRect();
+        const { vx, vy } = MagpieFlight.releaseVelocity(trail, e.timeStamp);
+        if (!cancelled && MagpieFlight.clearsRim(heldX, heldY, vx, vy, rect.width, rect.height)) {
+          flingOut(el, find, vx, vy);
+          return;
+        }
+        find.x = Math.max(0.08, Math.min(0.92, heldX / rect.width));
+        find.y = Math.max(0.1, Math.min(0.9, heldY / rect.height));
+        el.classList.add('settling');
+        el.style.left = `${Math.round(find.x * rect.width)}px`;
+        el.style.top = `${Math.round(find.y * rect.height)}px`;
+        setTimeout(() => el.classList.remove('settling'), 280);
+      }
       el.classList.remove('dragging');
       el.style.transform = `translate(-50%, -50%) rotate(${find.angle ?? 0}deg) scale(${find.scale ?? 1})`;
       if (moved) {
@@ -426,8 +609,8 @@
         openInspector(find.id);
       }
     };
-    el.addEventListener('pointerup', finish);
-    el.addEventListener('pointercancel', finish);
+    el.addEventListener('pointerup', (e) => finish(e, false));
+    el.addEventListener('pointercancel', (e) => finish(e, true));
 
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -462,6 +645,8 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'grid-card';
+      btn.dataset.id = find.id;
+      btn.classList.toggle('carried', state.carryingId === find.id);
       btn.setAttribute('role', 'listitem');
       if (hasSearch) {
         const info = scores.get(find.id);
@@ -504,7 +689,7 @@
     state.maxZ = 15 + shuffled.length;
     render();
     queueCloudBackup();
-    showToast('Rummaged the nest.');
+    if (!tossUndoShowing()) showToast('Rummaged the nest.');
     setTimeout(() => {
       state.isRummaging = false;
       $('nest-canvas').querySelectorAll('.nest-item.rummaging').forEach((el) => el.classList.remove('rummaging'));
@@ -922,7 +1107,6 @@
         stickerDataUrl: '', originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
       closeStudio();
-      await showBirdMoment('Ooh, shiny.', 840, payload, 'stash');
       await stashFind(payload);
       return;
     }
@@ -935,7 +1119,6 @@
         stickerDataUrl: printUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
       closeStudio();
-      await showBirdMoment('Ooh, shiny.', 840, payload, 'stash');
       await stashFind(payload);
       return;
     }
@@ -1056,21 +1239,17 @@
       palette, stickerDataUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
     };
     closeStudio();
-    await showBirdMoment('Ooh, shiny.', 820, payload, 'stash');
     await stashFind(payload);
   }
 
   async function stashFind(payload) {
-    haptic('stash');
     if (state.recuttingFindId) {
       const existing = state.finds.find((f) => f.id === state.recuttingFindId);
       if (existing) {
         Object.assign(existing, payload, { updatedAt: Date.now() });
         await MagpieStore.saveFind(existing);
         queueCloudBackup();
-        state.justStashedId = existing.id;
-        render();
-        showToast('Stashed.');
+        await carryToNest(existing, () => showToast('Stashed.'));
         return;
       }
     }
@@ -1102,9 +1281,41 @@
     await MagpieStore.saveFind(find);
     queueCloudBackup();
     state.layerIndex = 0;
-    state.justStashedId = find.id;
+    await carryToNest(find, () => showToast('Stashed.', { type: 'stash', findId: find.id }));
+  }
+
+  // Takes a find out at once. Undo covers everything tossed while it is on screen, not just the last.
+  async function tossOut(find, line) {
+    const earlier = tossUndoShowing() ? state.lastUndoAction.finds : [];
+    const finds = [...earlier, { ...find }];
+    state.finds = state.finds.filter((f) => f.id !== find.id);
     render();
-    showToast('Stashed.', { type: 'stash', findId: find.id });
+    showToast(finds.length > 1 ? `${finds.length} tossed out.` : line, { type: 'discard', finds });
+    await MagpieStore.deleteFind(find.id);
+    queueCloudBackup();
+  }
+
+  // Flicked over the rim: no questions, it sails off the way it was thrown
+  function flingOut(el, find, vx, vy) {
+    haptic('rummage');
+    if (!state.reduceMotion) {
+      const rect = el.getBoundingClientRect();
+      const from = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const { points, duration, spin } = MagpieFlight.throwPath(from.x, from.y, vx, vy, window.innerWidth, window.innerHeight, 160);
+      const flung = el.cloneNode(true);
+      flung.removeAttribute('data-id');
+      flung.style.left = '0';
+      flung.style.top = '0';
+      $('flight-layer').appendChild(flung);
+      const angle = find.angle ?? 0, scale = find.scale ?? 1;
+      const anim = flung.animate(points.map((p, i) => {
+        const k = i / (points.length - 1);
+        return { transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) rotate(${angle + spin * k}deg) scale(${scale * (1.07 - 0.3 * k)})` };
+      }), { duration, fill: 'forwards' });
+      played(anim, duration).then(() => flung.remove());
+      nudgeWatcher();
+    }
+    tossOut(find, DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)]);
   }
 
   async function discardFindWithAnimation(find) {
@@ -1119,12 +1330,7 @@
     const quip = DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)];
     await showBirdMoment(quip, 1550, find, 'discard');
 
-    const snapshot = { ...find };
-    state.finds = state.finds.filter((f) => f.id !== find.id);
-    await MagpieStore.deleteFind(find.id);
-    queueCloudBackup();
-    render();
-    showToast('Tossed out.', { type: 'discard', find: snapshot });
+    await tossOut(find, 'Tossed out.');
   }
 
   function selectInspectorSwatch(sw, btnEl) {
@@ -1224,6 +1430,7 @@
       row.addEventListener('click', async () => {
         state.activeNestId = nest.id; state.layerIndex = 0;
         state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
+        finishFlight();
         $('nests-modal').classList.add('hidden'); render();
       });
       list.appendChild(row);
@@ -1248,10 +1455,9 @@
 
   function bindEvents() {
     $('nest-watcher').addEventListener('click', () => {
-      const w = $('nest-watcher');
-      w.classList.remove('poked'); void w.offsetWidth; w.classList.add('poked');
+      nudgeWatcher();
       haptic('tap');
-      showToast(WATCHER_QUIPS[Math.floor(Math.random() * WATCHER_QUIPS.length)]);
+      if (!tossUndoShowing()) showToast(WATCHER_QUIPS[Math.floor(Math.random() * WATCHER_QUIPS.length)]);
     });
 
     $('btn-glint-search').addEventListener('click', () => {
@@ -1278,6 +1484,7 @@
       $('btn-glint-clear').classList.add('hidden'); render();
     });
     $('btn-grid-toggle').addEventListener('click', () => {
+      finishFlight();
       state.isGridView = !state.isGridView; $('btn-grid-toggle').classList.toggle('active', state.isGridView); render();
     });
     $('btn-rummage').addEventListener('click', rummageNest);
@@ -1583,14 +1790,19 @@
         await MagpieStore.deleteFind(act.findId);
         queueCloudBackup();
         render();
-      } else if (act.type === 'discard' && act.find) {
-        const restored = { ...act.find, updatedAt: Date.now() };
-        state.finds.push(restored);
-        await MagpieStore.saveFind(restored);
+      } else if (act.type === 'discard') {
+        const now = Date.now();
+        const restored = act.finds.map((f, i) => ({ ...f, updatedAt: now + i }));
+        for (const f of restored) await MagpieStore.saveFind(f);
         queueCloudBackup();
-        state.justStashedId = restored.id;
-        render();
-        showToast('Brought it back.');
+        // The nest may have been switched since; those finds are back in their own nest
+        const here = restored.filter((f) => f.nestId === state.activeNestId);
+        state.finds.push(...here);
+        state.layerIndex = 0;
+        showToast(restored.length > 1 ? `Brought ${restored.length} back.` : 'Brought it back.');
+        // She fetches the last one herself; any others are simply back in place
+        if (here.length) await carryToNest(here[here.length - 1]);
+        else render();
       }
     });
 
