@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-VERSION="${MAGPIE_VERSION:-0.1.0}"
+VERSION="${MAGPIE_VERSION:-0.2.0}"
 
 # Pick installed build-tools & platform (prefer 34, fall back to latest installed)
 BT="$(ls -d "$ANDROID_HOME/build-tools/34."* "$ANDROID_HOME/build-tools/"* 2>/dev/null | tail -n 1)"
@@ -14,26 +14,29 @@ if [ -z "$BT" ] || [ -z "$PLATFORM" ]; then
   exit 1
 fi
 
-# Render mipmap PNGs from brand/magpie-icon.svg if missing
+# Render mipmap PNGs from brand SVG sources
 render_png() {
-  local size="$1" out="$2"
+  local src="$1" size="$2" out="$3"
   if command -v rsvg-convert >/dev/null 2>&1; then
-    rsvg-convert -w "$size" -h "$size" "$ROOT/brand/magpie-icon.svg" -o "$out"
+    rsvg-convert -w "$size" -h "$size" "$src" -o "$out"
   elif python3 -c "import cairosvg" 2>/dev/null; then
-    python3 -c "import cairosvg; cairosvg.svg2png(url='$ROOT/brand/magpie-icon.svg', write_to='$out', output_width=$size, output_height=$size)"
+    python3 -c "import cairosvg; cairosvg.svg2png(url='$src', write_to='$out', output_width=$size, output_height=$size)"
   else
     echo "ERROR: Need rsvg-convert or python3 cairosvg to render icon PNGs" >&2
     exit 1
   fi
 }
 
+FG_SRC="$ROOT/brand/magpie-icon-foreground.svg"
+[ -f "$FG_SRC" ] || FG_SRC="$ROOT/brand/magpie-icon.svg"
+
 for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
   IFS=: read -r d legacy_sz fg_sz <<< "$spec"
   mdir="$ROOT/android/res/mipmap-$d"
   mkdir -p "$mdir"
-  [ -f "$mdir/ic_launcher.png" ] || render_png "$legacy_sz" "$mdir/ic_launcher.png"
-  [ -f "$mdir/ic_launcher_round.png" ] || render_png "$legacy_sz" "$mdir/ic_launcher_round.png"
-  [ -f "$mdir/ic_launcher_foreground.png" ] || render_png "$fg_sz" "$mdir/ic_launcher_foreground.png"
+  render_png "$ROOT/brand/magpie-icon.svg" "$legacy_sz" "$mdir/ic_launcher.png"
+  render_png "$ROOT/brand/magpie-icon.svg" "$legacy_sz" "$mdir/ic_launcher_round.png"
+  render_png "$FG_SRC" "$fg_sz" "$mdir/ic_launcher_foreground.png"
 done
 
 mkdir -p "$ROOT/dist" "$ROOT/android/build/compiled_res" "$ROOT/android/build/gen" "$ROOT/android/build/classes" "$ROOT/android/build/dex"

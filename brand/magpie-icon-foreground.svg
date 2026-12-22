@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="headGrad" x1="20%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#273652"/>
+      <stop offset="35%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#070B14"/>
+    </linearGradient>
+    <linearGradient id="creamPlumage" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFFBF2"/>
+      <stop offset="65%" stop-color="#F2E8D5"/>
+      <stop offset="100%" stop-color="#C9BDA7"/>
+    </linearGradient>
+    <linearGradient id="wingIridescent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1B3A5C"/>
+      <stop offset="34%" stop-color="#2B9E94"/>
+      <stop offset="68%" stop-color="#22689B"/>
+      <stop offset="100%" stop-color="#0E1D33"/>
+    </linearGradient>
+    <linearGradient id="tailGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14243D"/>
+      <stop offset="45%" stop-color="#237E82"/>
+      <stop offset="80%" stop-color="#1E4B85"/>
+      <stop offset="100%" stop-color="#0C1729"/>
+    </linearGradient>
+    <linearGradient id="twigGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6E5A49"/>
+      <stop offset="100%" stop-color="#2A221C"/>
+    </linearGradient>
+    <linearGradient id="goldKey" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF9D6"/>
+      <stop offset="40%" stop-color="#F7CE46"/>
+      <stop offset="100%" stop-color="#A87414"/>
+    </linearGradient>
+    <radialGradient id="glintHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFE680" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#F4C430" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g transform="translate(88, 86) scale(0.66)">
+    <circle cx="114" cy="196" r="82" fill="url(#glintHalo)"/>
+    <path d="M98 384 C168 370, 256 350, 372 316 C382 313, 390 321, 382 328 C272 362, 178 384, 104 398 C94 400, 90 386, 98 384 Z" fill="url(#twigGrad)"/>
+    <ellipse cx="182" cy="368" rx="14" ry="4.5" transform="rotate(-13 182 368)" fill="#5E7A4C"/>
+    <ellipse cx="294" cy="340" rx="16" ry="4.2" transform="rotate(-16 294 340)" fill="#6C8C54"/>
+    <g stroke="#182132" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M234 308 L218 356" stroke-width="7.5"/>
+      <path d="M218 356 L201 362 M218 356 L216 371 M218 356 L232 364" stroke-width="5.5"/>
+      <path d="M268 300 L258 346" stroke-width="7.5"/>
+      <path d="M258 346 L242 352 M258 346 L256 361 M258 346 L273 353" stroke-width="5.5"/>
+    </g>
+    <path d="M304 282 L448 432 C456 440, 446 455, 434 447 L284 312 Z" fill="url(#tailGrad)"/>
+    <path d="M316 274 L462 406 C470 413, 461 427, 449 421 L298 302 Z" fill="#1F6F78" opacity="0.88"/>
+    <path d="M312 282 L442 414" stroke="#62E0D4" stroke-width="2.2" stroke-linecap="round" opacity="0.55"/>
+    <path d="M168 142 C178 106, 222 96, 252 116 C272 130, 280 156, 290 178 C316 194, 348 222, 362 266 C368 286, 354 308, 326 318 C290 332, 236 330, 206 304 C178 278, 174 236, 178 200 C170 184, 162 162, 168 142 Z" fill="url(#headGrad)"/>
+    <path d="M192 222 C188 268, 210 306, 252 316 C284 324, 314 314, 328 296 C298 284, 266 258, 238 222 C220 216, 202 216, 192 222 Z" fill="url(#creamPlumage)"/>
+    <path d="M234 184 C272 188, 320 216, 364 272 C372 282, 362 298, 344 296 C302 292, 260 264, 228 218 C222 208, 224 190, 234 184 Z" fill="url(#wingIridescent)"/>
+    <path d="M242 206 C274 214, 306 234, 336 266" stroke="#7AE8DC" stroke-width="2.4" stroke-linecap="round" fill="none" opacity="0.6"/>
+    <path d="M236 178 C268 178, 308 200, 334 232 C306 232, 266 218, 234 198 Z" fill="url(#creamPlumage)"/>
+    <path d="M174 142 C156 146, 136 152, 118 162 C136 164, 158 162, 174 160 Z" fill="#475569"/>
+    <path d="M174 160 L124 164 L174 172 Z" fill="#131B2A"/>
+    <circle cx="204" cy="146" r="11.5" fill="#050811"/>
+    <circle cx="200.5" cy="142.5" r="3.6" fill="#FFFBF0"/>
+    <circle cx="208.5" cy="149.5" r="1.7" fill="#F4C430"/>
+    <g transform="translate(118, 165)">
+      <circle cx="0" cy="16" r="13" fill="none" stroke="url(#goldKey)" stroke-width="6"/>
+      <path d="M-5 31 L5 31 M0 29 L0 74" stroke="url(#goldKey)" stroke-width="6" stroke-linecap="round"/>
+      <path d="M0 54 L14 54 M0 64 L10 64 M0 72 L14 72 M10 54 L10 64" stroke="url(#goldKey)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M-13 2 L-9 11 L0 15 L-9 19 L-13 28 L-17 19 L-26 15 L-17 11 Z" fill="#FFF9D6"/>
+    </g>
+    <path d="M398 106 L402.5 117.5 L414 122 L402.5 126.5 L398 138 L393.5 126.5 L382 122 L393.5 117.5 Z" fill="#F4C430"/>
+  </g>
+</svg>

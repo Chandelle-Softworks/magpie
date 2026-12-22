@@ -8,18 +8,21 @@
   <title>Magpie — Ooh, Shiny.</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
+    <!-- Top Bar -->
     <header class="top-bar">
       <div class="brand-lockup">
         <button id="btn-nests" class="nest-pill" type="button" aria-label="Switch or create nest">
-          <span class="glint-star" aria-hidden="true">✦</span>
+          <img src="icons/icon.svg" alt="" class="pill-icon" width="22" height="22" />
           <span id="nest-name" class="serif-title">Magpie</span>
           <span id="nest-count" class="count-badge">0</span>
         </button>
       </div>
+
       <div class="top-actions">
         <button id="btn-glint-search" class="icon-btn glint-wheel-btn" type="button" aria-label="Search by glint" title="Search by glint">
           <span class="rainbow-ring" aria-hidden="true"></span>
@@ -46,6 +49,7 @@
       </div>
     </header>
 
+    <!-- Search by Glint Drawer -->
     <section id="glint-bar" class="glint-bar hidden" aria-label="Search by glint">
       <div class="glint-input-row">
         <input id="glint-text" type="text" placeholder="Search gold, teal, iridescent, #F4C430, or notes…" autocomplete="off" />
@@ -65,17 +69,132 @@
       <div id="glint-status" class="glint-status hidden"></div>
     </section>
 
+    <!-- Main Stage: Messy Nest Canvas OR Plain Grid View -->
     <main class="stage" id="stage">
+      <!-- Layer Depth Bar -->
       <div id="layer-bar" class="layer-bar hidden">
         <button id="btn-layer-up" class="layer-btn" type="button" aria-label="Rise up a layer">↑ Surface</button>
         <span id="layer-label" class="layer-label">Top Layer · 1 / 1</span>
         <button id="btn-layer-down" class="layer-btn" type="button" aria-label="Dig deeper into nest">↓ Dig</button>
       </div>
 
+      <!-- Messy Nest Surface -->
       <div id="nest-canvas" class="nest-canvas" aria-label="Your Magpie nest">
+        <!-- Woven Nest Branches & Feathers Backdrop -->
+        <div class="nest-environment" id="nest-environment" aria-hidden="true">
+          <svg class="nest-branches-svg" viewBox="0 0 1000 1200" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <radialGradient id="nestHollow" cx="50%" cy="48%" r="48%">
+                <stop offset="0%" stop-color="#0A1222" stop-opacity="0.72"/>
+                <stop offset="68%" stop-color="#101B30" stop-opacity="0.35"/>
+                <stop offset="100%" stop-color="#080E1A" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="branchDark" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#4A3A2E"/>
+                <stop offset="50%" stop-color="#2F251E"/>
+                <stop offset="100%" stop-color="#1A1513"/>
+              </linearGradient>
+              <linearGradient id="branchMid" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#5E4A3A"/>
+                <stop offset="50%" stop-color="#3E3127"/>
+                <stop offset="100%" stop-color="#271F1A"/>
+              </linearGradient>
+              <linearGradient id="branchLit" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#8B725B"/>
+                <stop offset="50%" stop-color="#5B4839"/>
+                <stop offset="100%" stop-color="#332820"/>
+              </linearGradient>
+              <linearGradient id="featherTeal" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#132238"/>
+                <stop offset="45%" stop-color="#268783"/>
+                <stop offset="82%" stop-color="#205187"/>
+                <stop offset="100%" stop-color="#0E1726"/>
+              </linearGradient>
+              <linearGradient id="featherCream" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#F5EFE2"/>
+                <stop offset="70%" stop-color="#DDD2BC"/>
+                <stop offset="100%" stop-color="#9A9080"/>
+              </linearGradient>
+            </defs>
+
+            <ellipse cx="500" cy="590" rx="410" ry="460" fill="url(#nestHollow)"/>
+
+            <g fill="none" stroke-linecap="round" opacity="0.62">
+              <path d="M-40 240 C160 110, 460 72, 740 120 C880 144, 980 210, 1060 280" stroke="url(#branchDark)" stroke-width="18"/>
+              <path d="M-60 350 C60 210, 260 115, 520 110 C780 105, 920 185, 1050 360" stroke="url(#branchMid)" stroke-width="11"/>
+              <path d="M-40 940 C170 1090, 480 1135, 790 1075 C910 1050, 990 990, 1050 910" stroke="url(#branchDark)" stroke-width="22"/>
+              <path d="M-50 860 C110 1035, 390 1110, 690 1090 C870 1078, 970 1010, 1060 850" stroke="url(#branchMid)" stroke-width="13"/>
+              <path d="M62 120 C-15 380, -10 720, 74 1040" stroke="url(#branchDark)" stroke-width="17"/>
+              <path d="M125 90 C28 320, 18 690, 118 1060" stroke="url(#branchMid)" stroke-width="9"/>
+              <path d="M936 130 C1018 400, 1005 740, 922 1045" stroke="url(#branchDark)" stroke-width="18"/>
+              <path d="M882 100 C976 340, 982 700, 878 1070" stroke="url(#branchMid)" stroke-width="9"/>
+            </g>
+
+            <g fill="none" stroke-linecap="round" opacity="0.78">
+              <path d="M-30 1020 C165 980, 340 1095, 580 1082 C760 1072, 910 1015, 1040 960" stroke="url(#branchLit)" stroke-width="8"/>
+              <path d="M40 1075 C250 1040, 440 1125, 680 1060 C820 1022, 940 1048, 1030 1010" stroke="url(#branchMid)" stroke-width="6"/>
+              <path d="M-20 170 C190 140, 370 88, 620 128 C780 154, 910 118, 1030 190" stroke="url(#branchLit)" stroke-width="7"/>
+              <path d="M80 110 L146 168 M848 134 L790 182 M138 1018 L206 962 M862 1026 L788 972" stroke="#534234" stroke-width="5"/>
+              <path d="M-10 520 C34 455, 68 380, 52 290" stroke="#4D3D30" stroke-width="4.5"/>
+              <path d="M1010 580 C962 500, 932 415, 956 320" stroke="#4D3D30" stroke-width="4.5"/>
+              <path d="M-10 730 C45 790, 92 870, 74 960" stroke="#5E4B3B" stroke-width="4"/>
+              <path d="M1010 760 C958 825, 916 895, 934 975" stroke="#5E4B3B" stroke-width="4"/>
+            </g>
+
+            <g opacity="0.58">
+              <ellipse cx="168" cy="144" rx="18" ry="5" transform="rotate(-14 168 144)" fill="#587347"/>
+              <ellipse cx="786" cy="136" rx="22" ry="5.5" transform="rotate(11 786 136)" fill="#4F6B43"/>
+              <ellipse cx="242" cy="1056" rx="24" ry="6" transform="rotate(14 242 1056)" fill="#5E7B4C"/>
+              <ellipse cx="764" cy="1062" rx="20" ry="5" transform="rotate(-12 764 1062)" fill="#537044"/>
+            </g>
+
+            <g class="nest-feathers">
+              <g transform="translate(112, 184) rotate(28)" opacity="0.88">
+                <path d="M0 0 C22 -14, 72 -12, 108 4 C72 16, 22 14, 0 0 Z" fill="url(#featherTeal)"/>
+                <path d="M68 -6 C84 -6, 98 -2, 108 4 C96 8, 82 10, 68 8 Z" fill="#F5EFE2" opacity="0.82"/>
+                <path d="M-14 0 L102 3" stroke="#7AE8DC" stroke-width="1.4" opacity="0.65"/>
+              </g>
+              <g transform="translate(106, 974) rotate(-32)" opacity="0.82">
+                <path d="M0 0 C18 -12, 56 -11, 86 2 C58 14, 18 12, 0 0 Z" fill="url(#featherCream)"/>
+                <path d="M-12 0 L80 2" stroke="#B7AA94" stroke-width="1.3"/>
+              </g>
+              <g transform="translate(888, 992) rotate(154)" opacity="0.9">
+                <path d="M0 0 C26 -16, 86 -14, 128 4 C86 18, 26 16, 0 0 Z" fill="url(#featherTeal)"/>
+                <path d="M78 -8 C98 -7, 114 -2, 128 4 C112 10, 96 12, 78 10 Z" fill="#F5EFE2" opacity="0.86"/>
+                <path d="M-16 0 L122 3" stroke="#62E0D4" stroke-width="1.5" opacity="0.65"/>
+              </g>
+              <g transform="translate(932, 468) rotate(112)" opacity="0.72">
+                <path d="M0 0 C16 -10, 52 -10, 82 2 C54 12, 16 10, 0 0 Z" fill="url(#featherTeal)"/>
+                <path d="M-10 0 L76 2" stroke="#38BDF8" stroke-width="1.2" opacity="0.6"/>
+              </g>
+              <g transform="translate(534, 1076) rotate(8)" opacity="0.75">
+                <path d="M0 0 C14 -8, 42 -8, 66 2 C44 10, 14 9, 0 0 Z" fill="url(#featherCream)"/>
+                <path d="M-8 0 L62 2" stroke="#A69B87" stroke-width="1.1"/>
+              </g>
+              <g transform="translate(856, 174) rotate(148)" opacity="0.8">
+                <path d="M0 0 C16 -10, 56 -9, 86 2 C58 12, 16 11, 0 0 Z" fill="url(#featherTeal)"/>
+                <path d="M-10 0 L80 2" stroke="#62E0D4" stroke-width="1.2" opacity="0.6"/>
+              </g>
+            </g>
+
+            <g fill="#F4C430" opacity="0.45">
+              <circle cx="196" cy="238" r="2.2"/>
+              <circle cx="826" cy="284" r="1.8"/>
+              <circle cx="164" cy="842" r="2"/>
+              <circle cx="844" cy="884" r="2.4"/>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Perched Watcher Magpie -->
+        <button id="nest-watcher" class="nest-watcher hidden" type="button" aria-label="Poke the magpie">
+          <img src="icons/magpie-perched.svg" alt="Magpie watching over the nest" />
+        </button>
+
+        <!-- Empty State -->
         <div id="empty-state" class="empty-state">
-          <div class="mascot-medallion">
-            <img src="icons/icon.svg" alt="Magpie holding a gleaming brass key" class="mascot-img" />
+          <div class="mascot-hero">
+            <img src="icons/magpie-perched.svg" alt="Magpie holding a gleaming brass key" class="mascot-hero-img" />
           </div>
           <h1 class="empty-quote serif-title">Nothing shiny. Tragic.</h1>
           <p class="empty-sub">Point at something shiny, drop a photo, or raid the Shiny Test bench.</p>
@@ -86,9 +205,11 @@
         </div>
       </div>
 
+      <!-- Plain Accessible Grid View -->
       <div id="grid-view" class="grid-view hidden" role="list" aria-label="All finds laid out in a grid"></div>
     </main>
 
+    <!-- Bottom Capture Dock -->
     <footer class="bottom-dock">
       <button id="btn-upload-photo" class="dock-side-btn" type="button" aria-label="Pick from gallery">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -116,28 +237,16 @@
       </button>
     </footer>
 
+    <!-- Swooping Naturalist Magpie Flight Layer -->
     <div id="bird-overlay" class="bird-overlay hidden" aria-live="polite">
-      <div class="bird-flight" id="bird-flight">
-        <svg viewBox="0 0 180 120" width="160" height="106" class="swoop-bird-svg" aria-hidden="true">
-          <defs>
-            <linearGradient id="swoopWing" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#1E3A5F"/><stop offset="55%" stop-color="#288E87"/><stop offset="100%" stop-color="#0E172A"/>
-            </linearGradient>
-          </defs>
-          <path d="M88 54 C62 18, 22 10, 8 28 C34 40, 56 54, 72 66 Z" fill="url(#swoopWing)"/>
-          <path d="M104 54 C132 18, 166 14, 174 34 C148 42, 128 54, 110 66 Z" fill="url(#swoopWing)"/>
-          <path d="M96 72 L152 108 L138 112 L84 78 Z" fill="#17384F"/>
-          <ellipse cx="88" cy="64" rx="28" ry="18" fill="#0C1220"/>
-          <path d="M72 68 C78 82, 102 82, 108 68 C98 66, 82 66, 72 68 Z" fill="#F5EFE2"/>
-          <circle cx="58" cy="54" r="14" fill="#0C1220"/>
-          <path d="M46 52 L28 58 L47 62 Z" fill="#334155"/>
-          <circle cx="55" cy="51" r="2.6" fill="#FFF7CC"/>
-          <path d="M26 54 L28 60 L34 62 L28 64 L26 70 L24 64 L18 62 L24 60 Z" fill="#F4C430"/>
-        </svg>
+      <div class="bird-carrier" id="bird-carrier">
+        <img src="icons/magpie-swoop.svg" alt="" class="swoop-bird-img" />
+        <div id="carried-loot" class="carried-loot hidden"></div>
       </div>
       <div id="bird-speech" class="bird-speech serif-title">Ooh, shiny.</div>
     </div>
 
+    <!-- Capture & Snatch Studio Modal -->
     <div id="studio-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Snatch studio">
       <div class="studio-shell">
         <div class="studio-header">
@@ -150,6 +259,7 @@
             <button class="mode-tab" data-mode="font" type="button">Font</button>
           </div>
         </div>
+
         <div id="studio-point" class="studio-stage">
           <div id="viewfinder-wrap" class="viewfinder-wrap">
             <video id="camera-video" autoplay playsinline muted class="hidden"></video>
@@ -166,6 +276,7 @@
               </div>
             </div>
           </div>
+
           <div id="bench-strip" class="bench-strip">
             <span class="bench-label">Shiny Test:</span>
             <button class="bench-chip" data-scene="brass-key" type="button">Brass Key</button>
@@ -175,26 +286,31 @@
             <button class="bench-chip" data-scene="foil-star" type="button">Foil Star</button>
             <button class="bench-chip" data-scene="bodoni-type" type="button">Bodoni Font</button>
           </div>
+
           <div class="studio-footer">
             <button id="btn-keep-full" class="pill-btn ghost" type="button">Keep full photo</button>
             <button id="btn-snatch" class="btn-gold big" type="button">Snatch</button>
             <button id="btn-studio-gallery" class="pill-btn ghost" type="button">Photo</button>
           </div>
         </div>
+
         <div id="studio-refine" class="studio-stage hidden">
           <div class="refine-wrap">
             <canvas id="refine-canvas" class="source-canvas"></canvas>
             <div id="refine-banner" class="refine-banner serif-title">Ooh, shiny.</div>
           </div>
+
           <div id="font-name-row" class="font-name-row hidden">
             <input id="input-font-name" type="text" placeholder="Type the font name if you know it (e.g. Bodoni)…" />
           </div>
+
           <div class="refine-tools">
             <button class="tool-chip active" data-tool="tap" type="button">Tap subject</button>
             <button class="tool-chip" data-tool="add" type="button">+ Brush</button>
             <button class="tool-chip" data-tool="erase" type="button">− Erase</button>
             <button id="btn-refine-full" class="tool-chip" type="button">Keep full photo</button>
           </div>
+
           <div class="studio-footer">
             <button id="btn-refine-back" class="pill-btn ghost" type="button">Retake</button>
             <button id="btn-stash-confirm" class="btn-gold big" type="button">Drop in Nest</button>
@@ -203,6 +319,7 @@
       </div>
     </div>
 
+    <!-- Find Inspector Sheet -->
     <div id="inspector-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Inspect find">
       <div class="sheet">
         <div class="sheet-handle"></div>
@@ -210,18 +327,23 @@
           <img id="insp-img" alt="Selected find" class="insp-img" />
           <div id="insp-paint-chip" class="paint-chip-large hidden"></div>
         </div>
+
         <div class="inspector-meta">
           <div class="level-row" role="group" aria-label="Shininess level">
             <button class="level-btn" data-level="shiny" type="button">✦ Shiny</button>
             <button class="level-btn" data-level="very_shiny" type="button">✦✦ Very shiny</button>
             <button class="level-btn" data-level="mine" type="button">♛ Mine</button>
           </div>
+
           <div id="insp-palette" class="palette-strip" aria-label="Extracted OKLab colors"></div>
+
           <label class="field-label">
             <span>Note or font name</span>
             <input id="insp-note" type="text" placeholder="Optional note (e.g. Bodoni, found at flea market)…" />
           </label>
+
           <div id="insp-date" class="insp-date"></div>
+
           <div class="inspector-actions">
             <button id="btn-insp-recut" class="pill-btn ghost" type="button">Re-cut</button>
             <button id="btn-insp-share" class="pill-btn gold-outline" type="button" title="Share single sticker">Fine.</button>
@@ -232,6 +354,7 @@
       </div>
     </div>
 
+    <!-- Nests Switcher Modal -->
     <div id="nests-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Nests">
       <div class="sheet compact">
         <div class="sheet-handle"></div>
@@ -245,32 +368,38 @@
       </div>
     </div>
 
+    <!-- Settings & Backup Modal -->
     <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Settings and backup">
       <div class="sheet compact">
         <div class="sheet-handle"></div>
         <div class="settings-brand">
-          <img src="icons/icon.svg" alt="Magpie icon" width="44" height="44" />
+          <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.1.0 · On-device only</div>
+            <div class="muted-small">Ooh, Shiny · v0.2.0 · On-device only</div>
           </div>
         </div>
+
         <p class="backup-notice">
           Everything in your nest lives strictly on this device. No account, no cloud sync in v1 — if you lose this device without an export, the nest goes with it.
         </p>
+
         <label class="toggle-row">
           <span>Less motion (gentle fade instead of swoop)</span>
           <input id="toggle-reduce-motion" type="checkbox" />
         </label>
+
         <div class="settings-buttons">
           <button id="btn-export-nest" class="btn-gold full" type="button">Export nest (.magpie.json)</button>
           <button id="btn-import-nest" class="pill-btn ghost full" type="button">Import nest backup</button>
           <input id="import-input" type="file" accept=".json,application/json" class="hidden" />
         </div>
+
         <button id="btn-settings-close" class="pill-btn ghost full" type="button">Done</button>
       </div>
     </div>
 
+    <!-- Toast Bar -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite">
       <span id="toast-text" class="serif-toast">Stashed.</span>
       <button id="btn-toast-undo" class="toast-undo hidden" type="button">Undo</button>

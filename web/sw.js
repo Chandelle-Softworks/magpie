@@ -1,4 +1,4 @@
-const CACHE_NAME = 'magpie-v0.1.0';
+const CACHE_NAME = 'magpie-v0.2.0';
 const ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,12 @@ const ASSETS = [
   './storage.js',
   './app.js',
   './manifest.webmanifest',
-  './icons/icon.svg'
+  './icons/icon.svg',
+  './icons/magpie-perched.svg',
+  './icons/magpie-swoop.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/mascot.jpg'
 ];
 
 self.addEventListener('install', (event) => {
