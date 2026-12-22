@@ -10,9 +10,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.os.Build;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -22,11 +19,11 @@ import java.net.URL;
 import java.security.MessageDigest;
 
 /**
- * Self-update from the latest GitHub Release. Android only installs an update signed with this
+ * Self-update from Magpie's folder in the public chandelle-releases repo. Android only installs an update signed with this
  * app's own certificate; the size and SHA-256 checks catch a broken download.
  */
 final class Updates {
-    private static final String FEED = "https://api.github.com/repos/Chandelle-Softworks/magpie/releases/latest";
+    private static final String FEED = "https://raw.githubusercontent.com/Chandelle-Softworks/chandelle-releases/main/magpie/latest.json";
     private static final long PERIOD = 6 * 60 * 60 * 1000L;
     private static final int JOB = 1;
     private static final Object INSTALL_LOCK = new Object();
@@ -65,7 +62,7 @@ final class Updates {
         return c;
     }
 
-    /** The newer release, or null when this build is current or the release has no APK yet. */
+    /** The newer release, or null when this build is current or no APK is published. */
     static Release check(Context context) throws Exception {
         HttpURLConnection c = open(FEED);
         try {
@@ -76,17 +73,7 @@ final class Updates {
                 byte[] buffer = new byte[8192];
                 for (int n; (n = in.read(buffer)) != -1; ) out.write(buffer, 0, n);
             }
-            JSONObject release = new JSONObject(out.toString("UTF-8"));
-            String version = release.getString("tag_name").replaceFirst("^v", "");
-            if (!Release.newer(version, installedVersion(context))) return null;
-            JSONArray assets = release.getJSONArray("assets");
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.getJSONObject(i);
-                if (!asset.getString("name").equals("Magpie-v" + version + ".apk")) continue;
-                String digest = asset.isNull("digest") ? "" : asset.optString("digest");
-                return new Release(version, asset.getString("browser_download_url"), asset.getLong("size"), digest);
-            }
-            return null;
+            return Release.fromFeed(out.toString("UTF-8"), installedVersion(context));
         } finally {
             c.disconnect();
         }
