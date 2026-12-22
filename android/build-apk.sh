@@ -2,10 +2,39 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-BT="$ANDROID_HOME/build-tools/34.0.0"
-PLATFORM="$ANDROID_HOME/platforms/android-34/android.jar"
-VERSION="0.1.0"
+ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+VERSION="${MAGPIE_VERSION:-0.1.0}"
+
+# Pick installed build-tools & platform (prefer 34, fall back to latest installed)
+BT="$(ls -d "$ANDROID_HOME/build-tools/34."* "$ANDROID_HOME/build-tools/"* 2>/dev/null | tail -n 1)"
+PLATFORM="$(ls "$ANDROID_HOME/platforms/android-34/android.jar" "$ANDROID_HOME/platforms/android-"*/android.jar 2>/dev/null | tail -n 1)"
+
+if [ -z "$BT" ] || [ -z "$PLATFORM" ]; then
+  echo "ERROR: Android SDK build-tools or platform jar not found under $ANDROID_HOME" >&2
+  exit 1
+fi
+
+# Render mipmap PNGs from brand/magpie-icon.svg if missing
+render_png() {
+  local size="$1" out="$2"
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w "$size" -h "$size" "$ROOT/brand/magpie-icon.svg" -o "$out"
+  elif python3 -c "import cairosvg" 2>/dev/null; then
+    python3 -c "import cairosvg; cairosvg.svg2png(url='$ROOT/brand/magpie-icon.svg', write_to='$out', output_width=$size, output_height=$size)"
+  else
+    echo "ERROR: Need rsvg-convert or python3 cairosvg to render icon PNGs" >&2
+    exit 1
+  fi
+}
+
+for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+  IFS=: read -r d legacy_sz fg_sz <<< "$spec"
+  mdir="$ROOT/android/res/mipmap-$d"
+  mkdir -p "$mdir"
+  [ -f "$mdir/ic_launcher.png" ] || render_png "$legacy_sz" "$mdir/ic_launcher.png"
+  [ -f "$mdir/ic_launcher_round.png" ] || render_png "$legacy_sz" "$mdir/ic_launcher_round.png"
+  [ -f "$mdir/ic_launcher_foreground.png" ] || render_png "$fg_sz" "$mdir/ic_launcher_foreground.png"
+done
 
 mkdir -p "$ROOT/dist" "$ROOT/android/build/compiled_res" "$ROOT/android/build/gen" "$ROOT/android/build/classes" "$ROOT/android/build/dex"
 rm -rf "$ROOT/android/assets/www"
