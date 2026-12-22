@@ -1,4 +1,4 @@
-// Magpie v0.5 — Visible Dimmed Refine, Smart Frame Tap, 2.5s Target Linger & Borderless Nest
+// Magpie — Visible Dimmed Refine, Tap & Drag Select, Steady Target Lock & Borderless Nest
 (function () {
   'use strict';
 
@@ -49,7 +49,9 @@
     tapNormY: 0.5,
     hasUserTap: false,
     autoLock: null,
+    autoLockGen: 0,
     pendingAutoLock: null,
+    previewSteady: null,
     previewTimer: null,
     lastPreviewOk: false,
     pickedColor: { r: 244, g: 196, b: 48, hex: '#F4C430', name: 'Tarnished Brass' },
@@ -580,20 +582,24 @@
     if (state.hasUserTap) {
       seg = MagpieCutter.segmentPreview(mediaEl, state.tapNormX, state.tapNormY);
     } else {
-      const candidate = MagpieCutter.segmentPreview(mediaEl, null, null);
+      const lock = state.isLiveCamera ? state.autoLock : null;
+      // The cutter gives the locked target a head start, so two close scores can't trade places every frame
+      const candidate = MagpieCutter.segmentPreview(mediaEl, null, null, lock ? { prefer: { x: lock.cx, y: lock.cy } } : null);
       const now = Date.now();
 
-      if (!state.isLiveCamera || !state.autoLock) {
+      if (!lock) {
         seg = candidate;
         if (candidate.ok) {
-          state.autoLock = { cx: candidate.cx, cy: candidate.cy, isShiny: candidate.isShiny };
+          state.autoLock = { cx: candidate.cx, cy: candidate.cy, isShiny: candidate.isShiny, misses: 0 };
+          state.autoLockGen++;
           state.pendingAutoLock = null;
         }
-      } else if (candidate.ok && Math.hypot(candidate.cx - state.autoLock.cx, candidate.cy - state.autoLock.cy) < 0.14) {
+      } else if (candidate.ok && Math.hypot(candidate.cx - lock.cx, candidate.cy - lock.cy) < 0.14) {
         // Same target moving slightly: track smoothly and reset any pending switch
-        state.autoLock.cx = state.autoLock.cx * 0.65 + candidate.cx * 0.35;
-        state.autoLock.cy = state.autoLock.cy * 0.65 + candidate.cy * 0.35;
-        state.autoLock.isShiny = candidate.isShiny;
+        lock.cx = lock.cx * 0.65 + candidate.cx * 0.35;
+        lock.cy = lock.cy * 0.65 + candidate.cy * 0.35;
+        lock.isShiny = candidate.isShiny;
+        lock.misses = 0;
         state.pendingAutoLock = null;
         seg = candidate;
       } else if (candidate.ok) {
@@ -606,19 +612,21 @@
         }
 
         if (now - state.pendingAutoLock.since >= TARGET_SWITCH_LINGER_MS) {
-          state.autoLock = { cx: candidate.cx, cy: candidate.cy, isShiny: candidate.isShiny };
+          state.autoLock = { cx: candidate.cx, cy: candidate.cy, isShiny: candidate.isShiny, misses: 0 };
+          state.autoLockGen++;
           state.pendingAutoLock = null;
           seg = candidate;
           updateReticlePosition(true);
         } else {
           // Stay locked on the current target while the new candidate lingers
-          const held = MagpieCutter.segmentPreview(mediaEl, state.autoLock.cx, state.autoLock.cy);
-          seg = held.ok ? held : candidate;
+          seg = holdLockedTarget(mediaEl, lock) || candidate;
         }
       } else {
-        const held = MagpieCutter.segmentPreview(mediaEl, state.autoLock.cx, state.autoLock.cy);
-        seg = held.ok ? held : candidate;
-        if (!seg.ok) {
+        seg = holdLockedTarget(mediaEl, lock) || candidate;
+        if (seg.ok) {
+          lock.misses = 0;
+        } else if (++lock.misses > 2) {
+          // Gone for three frames running: let go and look again
           state.autoLock = null;
           state.pendingAutoLock = null;
         }
@@ -634,27 +642,89 @@
     }
     const pctx = pc.getContext('2d');
 
-    if (seg.ok && seg.mask) {
+    const shown = steadyPreview(seg);
+    if (shown) {
       state.lastPreviewOk = true;
-      const outlineColor = seg.isShiny ? [244, 196, 48] : [245, 239, 226];
-      MagpieCutter.drawMaskContourOverlay(pctx, seg.mask, seg.w, seg.h, pw, ph, {
+      const outlineColor = shown.isShiny ? [244, 196, 48] : [245, 239, 226];
+      MagpieCutter.drawMaskContourOverlay(pctx, shown.mask, pw, ph, pw, ph, {
         dimAlpha: 0.34,
         outlineColor,
         outlineAlpha: 245,
         thickness: 2,
         clearFirst: true
       });
-      if (!state.hasUserTap) {
+      if (!state.hasUserTap && seg.ok) {
         state.tapNormX = state.autoLock ? state.autoLock.cx : seg.cx;
         state.tapNormY = state.autoLock ? state.autoLock.cy : seg.cy;
         updateReticlePosition(false);
       }
-      updateTargetHud('locked', seg.isShiny);
+      updateTargetHud('locked', shown.isShiny);
     } else {
       state.lastPreviewOk = false;
       pctx.clearRect(0, 0, pw, ph);
       updateTargetHud('idle', false);
     }
+  }
+
+  // The locked target as the same auto detection sees it, or grown from the lock point if that lost it
+  function holdLockedTarget(mediaEl, lock) {
+    const held = MagpieCutter.segmentPreview(mediaEl, null, null, { prefer: { x: lock.cx, y: lock.cy, hold: true } });
+    if (held.ok && Math.hypot(held.cx - lock.cx, held.cy - lock.cy) < 0.14) return held;
+    const seeded = MagpieCutter.segmentPreview(mediaEl, lock.cx, lock.cy);
+    return seeded.ok ? seeded : null;
+  }
+
+  // Live camera only: every frame is cut afresh, so sensor noise makes the outline shimmer and the
+  // shiny verdict flip. Blend each new outline into a short memory of the last few, and make the
+  // verdict cross a wider gap to change than to stay. A still photo is shown exactly as cut.
+  function steadyPreview(seg) {
+    const usable = Boolean(seg.ok && seg.mask);
+    if (!state.isLiveCamera) {
+      state.previewSteady = null;
+      return usable ? { mask: seg.mask, isShiny: seg.isShiny } : null;
+    }
+
+    const key = state.hasUserTap
+      ? `tap:${state.tapNormX.toFixed(3)}:${state.tapNormY.toFixed(3)}`
+      : `auto:${state.autoLockGen}`;
+    let steady = state.previewSteady;
+    const sameTarget = steady && steady.key === key && steady.w === seg.w && steady.h === seg.h;
+
+    if (!usable) {
+      // One or two bad frames keep the last outline instead of blinking it off
+      if (sameTarget && steady.misses < 2) {
+        steady.misses++;
+        return { mask: steady.shown, isShiny: steady.shiny };
+      }
+      state.previewSteady = null;
+      return null;
+    }
+
+    if (!sameTarget) {
+      steady = state.previewSteady = {
+        key, w: seg.w, h: seg.h,
+        acc: Float32Array.from(seg.mask),
+        shown: seg.mask,
+        shine: seg.shine || 0,
+        shiny: seg.isShiny,
+        misses: 0
+      };
+      return { mask: steady.shown, isShiny: steady.shiny };
+    }
+
+    // New pixels show at once; dropped ones wait one more frame, so a one-frame dropout never shows
+    const n = seg.mask.length;
+    const shownMask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = steady.acc[i] * 0.5 + seg.mask[i] * 0.5;
+      steady.acc[i] = a;
+      if (a >= 100) shownMask[i] = 255;
+    }
+    steady.shown = shownMask;
+    steady.misses = 0;
+    steady.shine = steady.shine * 0.6 + (seg.shine || 0) * 0.4;
+    if (steady.shiny ? steady.shine < 0.42 : steady.shine > 0.58) steady.shiny = !steady.shiny;
+    return { mask: shownMask, isShiny: steady.shiny };
   }
 
   function startLivePreviewLoop() {
@@ -755,6 +825,10 @@
     if (!fitted) return;
     state.sourceCanvas = fitted.canvas;
     state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
+    // A lock found in the previous picture means nothing in this one
+    state.autoLock = null;
+    state.pendingAutoLock = null;
+    state.lastPreviewOk = false;
     const view = $('source-canvas');
     view.style.opacity = '0.35';
     view.width = fitted.w;
@@ -848,10 +922,13 @@
       return;
     }
 
+    // With no tap, take the object the preview outlined, not whatever scores best in the full-size frame
+    const lock = !state.hasUserTap && state.lastPreviewOk ? state.autoLock : null;
     const seg = MagpieCutter.segmentSubject(
       state.sourceImageData,
       state.hasUserTap ? state.tapNormX : null,
-      state.hasUserTap ? state.tapNormY : null
+      state.hasUserTap ? state.tapNormY : null,
+      lock ? { prefer: { x: lock.cx, y: lock.cy, hold: true } } : null
     );
     state.workMask = seg.mask;
     if (!seg.ok) {
@@ -1238,28 +1315,115 @@
       const rect = rc.getBoundingClientRect();
       return { x: ((e.clientX - rect.left) / rect.width) * rc.width, y: ((e.clientY - rect.top) / rect.height) * rc.height, nx: (e.clientX - rect.left) / rect.width, ny: (e.clientY - rect.top) / rect.height };
     };
+    // The smart tool. Start off the cutout to add, on it to remove. A tap takes the whole part;
+    // a drag takes only as far as the finger has gone, and gives it back as the finger returns.
+    const SMART_DRAG_START_PX = 8;
+    let stroke = null;
+    let strokeFrame = 0;
+
+    const dropRefineHistory = () => {
+      state.refineMaskHistory.pop();
+      $('btn-refine-undo').classList.toggle('hidden', state.refineMaskHistory.length === 0);
+    };
+
+    const renderStroke = () => {
+      strokeFrame = 0;
+      if (!stroke || !stroke.dragging) return;
+      const region = stroke.smart.regionAt(stroke.reach);
+      const res = MagpieCutter.applyRegion(stroke.base, region, !stroke.removing);
+      state.workMask = res.mask;
+      stroke.changed = res.changed;
+      drawRefinePreview();
+    };
+
     rc.addEventListener('pointerdown', (e) => {
+      if (!state.sourceImageData || stroke || state.isBrushing) return;
       const pt = getRefineCoords(e);
+      const pushed = Boolean(state.workMask);
       pushRefineHistory();
+      try { rc.setPointerCapture(e.pointerId); } catch (_) {}
       if (state.refineTool === 'tap') {
-        const hasExisting = state.workMask && state.workMask.some((v) => v >= 128);
-        if (hasExisting && typeof MagpieCutter.smartAddRegionAt === 'function') {
-          const added = MagpieCutter.smartAddRegionAt(state.sourceImageData, state.workMask, pt.nx, pt.ny);
-          state.workMask = added.mask;
-          $('refine-banner').textContent = added.added > 20 ? 'Added whole part.' : 'Tap another part to add.';
-        } else {
-          const seg = MagpieCutter.segmentSubject(state.sourceImageData, pt.nx, pt.ny);
-          state.workMask = seg.mask;
-          $('refine-banner').textContent = seg.ok ? (seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.') : 'Tap the object you want.';
-        }
-        haptic('tap');
-        drawRefinePreview();
+        const w = state.sourceImageData.width, h = state.sourceImageData.height;
+        const base = state.workMask ? new Uint8Array(state.workMask) : new Uint8Array(w * h);
+        const ix = Math.max(0, Math.min(w - 1, Math.round(pt.x)));
+        const iy = Math.max(0, Math.min(h - 1, Math.round(pt.y)));
+        stroke = {
+          id: e.pointerId, x0: e.clientX, y0: e.clientY, pt, base, pushed,
+          removing: base[iy * w + ix] >= 128,
+          hasExisting: base.some((v) => v >= 128),
+          dragging: false, smart: null, reach: 0, changed: 0
+        };
       } else {
-        state.isBrushing = true; rc.setPointerCapture(e.pointerId); applyBrushAt(pt.x, pt.y, state.refineTool === 'add');
+        state.isBrushing = true; applyBrushAt(pt.x, pt.y, state.refineTool === 'add');
       }
     });
-    rc.addEventListener('pointermove', (e) => { if (!state.isBrushing) return; const pt = getRefineCoords(e); applyBrushAt(pt.x, pt.y, state.refineTool === 'add'); });
-    rc.addEventListener('pointerup', () => { state.isBrushing = false; });
+
+    rc.addEventListener('pointermove', (e) => {
+      if (stroke && e.pointerId === stroke.id) {
+        const dist = Math.hypot(e.clientX - stroke.x0, e.clientY - stroke.y0);
+        if (!stroke.dragging) {
+          if (dist < SMART_DRAG_START_PX) return;
+          stroke.dragging = true;
+          stroke.smart = MagpieCutter.beginSmartStroke(state.sourceImageData, stroke.pt.nx, stroke.pt.ny);
+          $('refine-banner').textContent = stroke.removing ? 'Removing. Drag back for less.' : 'Adding. Drag back for less.';
+        }
+        // Reach in photo pixels: the selection front keeps just ahead of the finger
+        const rect = rc.getBoundingClientRect();
+        stroke.reach = 2 + dist * (rc.width / rect.width) * 1.2;
+        if (!strokeFrame) strokeFrame = requestAnimationFrame(renderStroke);
+        return;
+      }
+      if (!state.isBrushing) return;
+      const pt = getRefineCoords(e);
+      applyBrushAt(pt.x, pt.y, state.refineTool === 'add');
+    });
+
+    const endRefinePointer = (e, cancelled) => {
+      state.isBrushing = false;
+      if (!stroke || e.pointerId !== stroke.id) return;
+      if (strokeFrame) { cancelAnimationFrame(strokeFrame); strokeFrame = 0; }
+      const s = stroke;
+
+      if (cancelled) {
+        stroke = null;
+        state.workMask = s.base;
+        if (s.pushed) dropRefineHistory();
+        drawRefinePreview();
+        return;
+      }
+
+      if (s.dragging) {
+        renderStroke();
+        stroke = null;
+        if (s.changed > 0) {
+          $('refine-banner').textContent = s.removing ? 'Removed.' : 'Added.';
+          haptic('tap');
+        } else {
+          if (s.pushed) dropRefineHistory();
+          $('refine-banner').textContent = s.removing ? 'Drag further to remove.' : 'Drag further to add.';
+        }
+        return;
+      }
+
+      stroke = null;
+      if (!s.hasExisting) {
+        const seg = MagpieCutter.segmentSubject(state.sourceImageData, s.pt.nx, s.pt.ny);
+        state.workMask = seg.mask;
+        $('refine-banner').textContent = seg.ok ? (seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.') : 'Tap the object you want.';
+      } else if (s.removing) {
+        const res = MagpieCutter.smartRemoveRegionAt(state.sourceImageData, s.base, s.pt.nx, s.pt.ny);
+        state.workMask = res.mask;
+        $('refine-banner').textContent = res.removed > 20 ? 'Removed that part.' : 'Drag to remove a little.';
+      } else {
+        const res = MagpieCutter.smartAddRegionAt(state.sourceImageData, s.base, s.pt.nx, s.pt.ny);
+        state.workMask = res.mask;
+        $('refine-banner').textContent = res.added > 20 ? 'Added whole part.' : 'Tap another part to add.';
+      }
+      haptic('tap');
+      drawRefinePreview();
+    };
+    rc.addEventListener('pointerup', (e) => endRefinePointer(e, false));
+    rc.addEventListener('pointercancel', (e) => endRefinePointer(e, true));
 
     document.querySelectorAll('.level-btn').forEach((btn) => btn.addEventListener('click', async () => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find) return;
