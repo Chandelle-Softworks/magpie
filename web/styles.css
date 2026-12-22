@@ -29,6 +29,12 @@ html, body {
 }
 
 .hidden { display: none !important; }
+.update-bar {
+  flex-shrink: 0; margin: 0 16px 8px; padding: 9px 14px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--gold); background: rgba(244, 196, 48, 0.16); color: var(--gold);
+  font-family: inherit; font-size: 0.84rem; font-weight: 700;
+}
+.update-bar:disabled { opacity: 0.6; cursor: default; }
 .serif-title { font-family: var(--font-serif); font-weight: 700; letter-spacing: 0.01em; }
 .mono { font-family: var(--font-mono); }
 

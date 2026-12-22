@@ -1617,6 +1617,17 @@
     loadDataUrlIntoStudio(dataUrl, true);
   };
 
+  // The Android app calls this when a newer release is out. status: '', 'downloading' or 'failed'.
+  window.MagpieUpdate = function (version, status) {
+    const button = $('btn-update');
+    button.textContent = status === 'downloading' ? `Downloading Magpie ${version}…`
+      : status === 'failed' ? `Update didn’t install. Try Magpie ${version} again`
+      : `Update to ${version}`;
+    button.disabled = status === 'downloading';
+    button.classList.remove('hidden');
+  };
+  $('btn-update').addEventListener('click', () => window.MagpieAndroid?.installUpdate?.());
+
   async function init() {
     bindEvents();
     state.nests = await MagpieStore.ensureDefaultNest();

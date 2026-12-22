@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-VERSION="${MAGPIE_VERSION:-0.6.0}"
+VERSION="${MAGPIE_VERSION:-0.7.0}"
 
 # Pick installed build-tools & platform (prefer 34, fall back to latest installed)
 BT="$(ls -d "$ANDROID_HOME/build-tools/34."* "$ANDROID_HOME/build-tools/"* 2>/dev/null | tail -n 1)"
@@ -58,8 +58,7 @@ javac --release 11 \
   -classpath "$PLATFORM" \
   -d "$ROOT/android/build/classes" \
   "$ROOT/android/build/gen/com/chandellesoftworks/magpie/R.java" \
-  "$ROOT/android/src/com/chandellesoftworks/magpie/MainActivity.java" \
-  "$ROOT/android/src/com/chandellesoftworks/magpie/MagpieShareProvider.java"
+  "$ROOT"/android/src/com/chandellesoftworks/magpie/*.java
 
 "$BT/d8" --min-api 26 --lib "$PLATFORM" --output "$ROOT/android/build/dex" \
   $(find "$ROOT/android/build/classes" -name "*.class")
