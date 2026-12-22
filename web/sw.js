@@ -1,4 +1,4 @@
-const CACHE_NAME = 'magpie-v0.9.1';
+const CACHE_NAME = 'magpie-v0.10.0';
 const ASSETS = [
   './',
   './index.html',
