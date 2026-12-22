@@ -104,12 +104,10 @@
           <span>Build</span>
         </button>
 
-        <!-- Turns whichever find or nest piece was touched last -->
-        <button id="turn-knob" class="turn-knob hidden" type="button" aria-label="Turn it. Drag round, or use the arrow keys.">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20.5 5v6h-6"/>
-          </svg>
-        </button>
+        <!-- She holds on to whichever find or nest piece was touched last. Swing her round to turn it.
+             wings.js draws her; this is the part of her a finger can take hold of. -->
+        <svg id="turn-hint" class="turn-hint hidden" aria-hidden="true"><path></path></svg>
+        <button id="turn-knob" class="turn-knob hidden" type="button" aria-label="Swing the magpie round to turn it, or use the arrow keys."></button>
 
         <!-- Perched Watcher Magpie -->
         <button id="nest-watcher" class="nest-watcher hidden" type="button" aria-label="Poke the magpie">
@@ -331,7 +329,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.10.1 · On-device + Cloud Backup</div>
+            <div class="muted-small">Ooh, Shiny · v0.11.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 
@@ -400,6 +398,7 @@
   <script src="cloud.js"></script>
   <script src="flight.js"></script>
   <script src="nest.js"></script>
+  <script src="wings.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

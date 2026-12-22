@@ -149,7 +149,7 @@ html, body {
 .nest-piece.picked { filter: drop-shadow(0 0 5px rgba(255, 230, 138, 0.9)) drop-shadow(0 3px 3px rgba(4, 7, 14, 0.6)); }
 .building .nest-piece { pointer-events: auto; }
 .building .nest-item { pointer-events: none; opacity: 0.22; }
-.building .nest-watcher { pointer-events: none; opacity: 0.3; }
+.building .nest-watcher { pointer-events: none; }
 .building #btn-build, .building .empty-state, .building .layer-bar, .building .bottom-dock,
 .building .brand-lockup, .building .top-actions, .building .glint-bar { display: none; }
 
@@ -182,20 +182,28 @@ html, body {
 .piece-chip:last-child { margin-right: auto; }
 .piece-chip svg { width: 68px; height: 38px; pointer-events: none; }
 
+/* Lies over the helping magpie, who is drawn in the flight layer */
 .turn-knob {
-  position: absolute; z-index: 100000; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0;
-  display: flex; align-items: center; justify-content: center; border-radius: 50%;
-  border: 2px solid var(--bg-midnight); background: var(--gold); color: var(--bg-midnight);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); cursor: grab; touch-action: none;
+  position: absolute; z-index: 100000; width: 88px; height: 72px; margin: -36px 0 0 -44px; padding: 0;
+  border: none; border-radius: 36px; background: none; cursor: grab; touch-action: none;
 }
 .turn-knob:active { cursor: grabbing; }
-.nest-environment.rustle { animation: nestRustle 0.55s ease; }
-@keyframes nestRustle {
-  0% { transform: scale(1) rotate(0deg); }
-  25% { transform: scale(1.018) rotate(-0.7deg); }
-  55% { transform: scale(1.012) rotate(0.7deg); }
-  100% { transform: scale(1) rotate(0deg); }
+.turn-knob:focus-visible { outline: 2px solid var(--gold); }
+.turn-hint { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 99999; pointer-events: none; animation: fadeIn 0.3s ease; }
+.turn-hint path {
+  fill: none; stroke: var(--gold-bright); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px rgba(7, 12, 23, 0.9));
 }
+
+/* The magpie lending a hand. Her beak tip is the point she is placed by. */
+.helper { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; filter: drop-shadow(0 10px 10px rgba(0, 0, 0, 0.45)); }
+.helper-turn {
+  position: absolute; left: calc(-1 * var(--bx)); top: calc(-1 * var(--by)); width: var(--w); height: var(--h);
+  transform-origin: var(--bx) var(--by); transition: transform 0.16s ease-in-out;
+}
+.helper.flipped .helper-turn { transform: scaleX(-1); }
+.helper img { display: block; width: 100%; height: 100%; transform-origin: 7% 79%; animation: helperFlap 0.16s ease-in-out infinite alternate; }
+@keyframes helperFlap { from { transform: scaleY(1.06) rotate(-2deg); } to { transform: scaleY(0.8) rotate(3deg); } }
 
 /* Quiet Perched Watcher Magpie on Nest Rim */
 .nest-watcher {
