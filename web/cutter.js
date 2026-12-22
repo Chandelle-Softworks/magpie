@@ -1,4 +1,4 @@
-// Magpie v0.3 On-Device Interactive Cutter, Live Preview & Specimen Renderer
+// Magpie v0.5 On-Device Interactive Cutter, Smart Additive Region Tap & Borderless Nest Renderer
 // Kept behind a single MagpieCutter interface so native ML Kit / MediaPipe
 // can be swapped in cleanly (Spec Section 6).
 (function (global) {
@@ -390,6 +390,125 @@
     return { ok: true, mask, coverage: ratio, bbox: stats.bbox, cx: stats.cx, cy: stats.cy, isShiny };
   }
 
+  // Intelligent additive tap for Refine: grows a connected part (e.g., an entire picture frame, rim, or handle)
+  // around the tapped point using edge-aware OKLab material similarity and unions it with existingMask.
+  function smartAddRegionAt(imageData, existingMask, tapNormX, tapNormY) {
+    const w = imageData.width;
+    const h = imageData.height;
+    const data = imageData.data;
+    const { Ls, As, Bs } = buildLabBuffers(data, w, h);
+    const borderSamples = sampleBorderLab(Ls, As, Bs, w, h);
+
+    const dists = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (data[i * 4 + 3] < 40) { dists[i] = 0; continue; }
+      dists[i] = minDistToSamples(Ls[i], As[i], Bs[i], borderSamples);
+    }
+
+    const seedX = Math.max(1, Math.min(w - 2, Math.round(tapNormX * w)));
+    const seedY = Math.max(1, Math.min(h - 2, Math.round(tapNormY * h)));
+    const seedIdx = seedY * w + seedX;
+    const seedLab = samplePatchMedianLab(Ls, As, Bs, w, h, seedX, seedY, 2);
+    const seedBorderDist = dists[seedIdx];
+    const seedChroma = Math.hypot(seedLab.a, seedLab.b);
+    const isDarkNeutral = seedLab.L < 0.34 && seedChroma < 0.055;
+
+    const runGrow = (tightness) => {
+      const localThresh = (isDarkNeutral ? 0.088 : 0.115) * tightness;
+      const materialThresh = (isDarkNeutral ? 0.20 : 0.26) * tightness;
+      const strongBg = seedBorderDist > 0.085;
+      const bgGuard = strongBg ? Math.max(0.042, Math.min(0.11, seedBorderDist * 0.38)) : 0;
+
+      const visited = new Uint8Array(w * h);
+      const grown = new Uint8Array(w * h);
+      const queue = new Int32Array(w * h);
+      let head = 0, tail = 0, count = 0;
+
+      visited[seedIdx] = 1;
+      grown[seedIdx] = 255;
+      queue[tail++] = seedIdx;
+      count++;
+
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = seedX + dx, ny = seedY + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nIdx = ny * w + nx;
+          if (!visited[nIdx]) {
+            const dSeed = Math.hypot((Ls[nIdx] - seedLab.L) * 0.72, As[nIdx] - seedLab.a, Bs[nIdx] - seedLab.b);
+            if (dSeed < materialThresh * 0.9) {
+              visited[nIdx] = 1;
+              grown[nIdx] = 255;
+              queue[tail++] = nIdx;
+              count++;
+            }
+          }
+        }
+      }
+
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        const cL = Ls[cur], cA = As[cur], cB = Bs[cur];
+
+        const neighbors = [
+          cx > 0 ? cur - 1 : -1,
+          cx < w - 1 ? cur + 1 : -1,
+          cy > 0 ? cur - w : -1,
+          cy < h - 1 ? cur + w : -1
+        ];
+
+        for (let k = 0; k < 4; k++) {
+          const n = neighbors[k];
+          if (n < 0 || visited[n]) continue;
+          const nL = Ls[n], nA = As[n], nB = Bs[n];
+          // Weight lightness slightly lower than chroma so lit & shadowed sides of a frame stay connected
+          const localStep = Math.hypot((cL - nL) * 0.76, cA - nA, cB - nB);
+          const seedDist = Math.hypot((seedLab.L - nL) * 0.66, seedLab.a - nA, seedLab.b - nB);
+
+          let accept = false;
+          if (strongBg) {
+            accept = dists[n] > bgGuard && localStep < localThresh && seedDist < materialThresh;
+          } else {
+            accept = localStep < localThresh * 0.9 && seedDist < materialThresh * 0.85;
+          }
+
+          if (accept) {
+            visited[n] = 1;
+            grown[n] = 255;
+            queue[tail++] = n;
+            count++;
+          }
+        }
+      }
+      return { grown, count };
+    };
+
+    let res = runGrow(1.0);
+    // If a single tap spilled into >75% of the whole frame, retry with tighter edge sensitivity
+    if (res.count / (w * h) > 0.75) {
+      res = runGrow(0.62);
+    }
+    if (res.count < 24) {
+      res = runGrow(1.35);
+    }
+
+    const merged = new Uint8Array(w * h);
+    let added = 0;
+    for (let i = 0; i < w * h; i++) {
+      const had = existingMask && existingMask[i] >= 128;
+      const got = res.grown[i] >= 128;
+      if (had || got) {
+        merged[i] = 255;
+        if (!had && got) added++;
+      }
+    }
+
+    const cleaned = fillHoles(smoothMask(merged, w, h, Math.max(1, Math.round(w / 260))), w, h);
+    return { ok: added > 10 || res.count > 20, mask: cleaned, added };
+  }
+
   function segmentPreview(source, tapNormX = null, tapNormY = null) {
     const fitted = fitCanvas(source, PREVIEW_DIM);
     if (!fitted) return { ok: false, mask: null, w: 0, h: 0, cx: 0.5, cy: 0.5, isShiny: false };
@@ -403,10 +522,11 @@
       dimAlpha = 0.34,
       outlineColor = [244, 196, 48],
       outlineAlpha = 245,
-      thickness = 2
+      thickness = 2,
+      clearFirst = true
     } = options;
 
-    ctx.clearRect(0, 0, destW, destH);
+    if (clearFirst) ctx.clearRect(0, 0, destW, destH);
     if (!mask || !mw || !mh) return;
 
     const tmp = document.createElement('canvas');
@@ -498,8 +618,7 @@
     }
     if (count === 0) return null;
 
-    const borderPx = style === 'object' ? Math.max(6, Math.round(Math.max(maxX - minX, maxY - minY) * 0.036)) : 10;
-    const pad = borderPx + 14;
+    const pad = style === 'object' ? 16 : 24;
     const bw = maxX - minX + 1;
     const bh = maxY - minY + 1;
 
@@ -577,35 +696,7 @@
       return outCanvas.toDataURL('image/png');
     }
 
-    const subMask = new Uint8Array(cw * ch);
-    for (let y = 0; y < bh; y++) {
-      for (let x = 0; x < bw; x++) {
-        subMask[(y + pad) * cw + (x + pad)] = mask[(minY + y) * w + (minX + x)];
-      }
-    }
-    const dilated = dilateMask(subMask, cw, ch, borderPx);
-
-    const borderCanvas = document.createElement('canvas');
-    borderCanvas.width = cw; borderCanvas.height = ch;
-    const bctx = borderCanvas.getContext('2d');
-    const bImg = bctx.createImageData(cw, ch);
-    for (let i = 0; i < cw * ch; i++) {
-      if (dilated[i] >= 128) {
-        bImg.data[i * 4] = 246;
-        bImg.data[i * 4 + 1] = 241;
-        bImg.data[i * 4 + 2] = 229;
-        bImg.data[i * 4 + 3] = 255;
-      }
-    }
-    bctx.putImageData(bImg, 0, 0);
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
-    ctx.drawImage(borderCanvas, 0, 0);
-    ctx.restore();
-
+    // Borderless true-color cutout with a natural soft drop shadow so objects sit directly in the nest
     const fgCanvas = document.createElement('canvas');
     fgCanvas.width = cw; fgCanvas.height = ch;
     const fctx = fgCanvas.getContext('2d');
@@ -623,7 +714,13 @@
       }
     }
     fctx.putImageData(fImg, 0, 0);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.54)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 5;
     ctx.drawImage(fgCanvas, 0, 0);
+    ctx.restore();
 
     return outCanvas.toDataURL('image/png');
   }
@@ -867,6 +964,7 @@
   global.MagpieCutter = {
     fitCanvas,
     segmentSubject,
+    smartAddRegionAt,
     segmentPreview,
     drawMaskContourOverlay,
     renderStickerDataUrl,

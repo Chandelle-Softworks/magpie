@@ -1,8 +1,9 @@
-// Magpie v0.4 — Multi-Cloud Backup & Slower Expressive Magpie Discard
+// Magpie v0.5 — Visible Dimmed Refine, Smart Frame Tap, 2.5s Target Linger & Borderless Nest
 (function () {
   'use strict';
 
   const LAYER_SIZE = 40;
+  const TARGET_SWITCH_LINGER_MS = 2500;
   const $ = (id) => document.getElementById(id);
 
   const WATCHER_QUIPS = [
@@ -41,11 +42,14 @@
     sourceCanvas: null,
     sourceImageData: null,
     workMask: null,
+    refineMaskHistory: [],
     refineTool: 'tap',
     isBrushing: false,
     tapNormX: 0.5,
     tapNormY: 0.5,
     hasUserTap: false,
+    autoLock: null,
+    pendingAutoLock: null,
     previewTimer: null,
     lastPreviewOk: false,
     pickedColor: { r: 244, g: 196, b: 48, hex: '#F4C430', name: 'Tarnished Brass' },
@@ -572,11 +576,54 @@
     if (!mediaEl) return;
     if (state.isLiveCamera && (!mediaEl.videoWidth || !mediaEl.videoHeight)) return;
 
-    const seg = MagpieCutter.segmentPreview(
-      mediaEl,
-      state.hasUserTap ? state.tapNormX : null,
-      state.hasUserTap ? state.tapNormY : null
-    );
+    let seg;
+    if (state.hasUserTap) {
+      seg = MagpieCutter.segmentPreview(mediaEl, state.tapNormX, state.tapNormY);
+    } else {
+      const candidate = MagpieCutter.segmentPreview(mediaEl, null, null);
+      const now = Date.now();
+
+      if (!state.isLiveCamera || !state.autoLock) {
+        seg = candidate;
+        if (candidate.ok) {
+          state.autoLock = { cx: candidate.cx, cy: candidate.cy, isShiny: candidate.isShiny };
+          state.pendingAutoLock = null;
+        }
+      } else if (candidate.ok && Math.hypot(candidate.cx - state.autoLock.cx, candidate.cy - state.autoLock.cy) < 0.14) {
+        // Same target moving slightly: track smoothly and reset any pending switch
+        state.autoLock.cx = state.autoLock.cx * 0.65 + candidate.cx * 0.35;
+        state.autoLock.cy = state.autoLock.cy * 0.65 + candidate.cy * 0.35;
+        state.autoLock.isShiny = candidate.isShiny;
+        state.pendingAutoLock = null;
+        seg = candidate;
+      } else if (candidate.ok) {
+        // Different target spotted: require lingering ~2.5s before switching
+        if (!state.pendingAutoLock || Math.hypot(candidate.cx - state.pendingAutoLock.cx, candidate.cy - state.pendingAutoLock.cy) > 0.15) {
+          state.pendingAutoLock = { cx: candidate.cx, cy: candidate.cy, since: now };
+        } else {
+          state.pendingAutoLock.cx = state.pendingAutoLock.cx * 0.7 + candidate.cx * 0.3;
+          state.pendingAutoLock.cy = state.pendingAutoLock.cy * 0.7 + candidate.cy * 0.3;
+        }
+
+        if (now - state.pendingAutoLock.since >= TARGET_SWITCH_LINGER_MS) {
+          state.autoLock = { cx: candidate.cx, cy: candidate.cy, isShiny: candidate.isShiny };
+          state.pendingAutoLock = null;
+          seg = candidate;
+          updateReticlePosition(true);
+        } else {
+          // Stay locked on the current target while the new candidate lingers
+          const held = MagpieCutter.segmentPreview(mediaEl, state.autoLock.cx, state.autoLock.cy);
+          seg = held.ok ? held : candidate;
+        }
+      } else {
+        const held = MagpieCutter.segmentPreview(mediaEl, state.autoLock.cx, state.autoLock.cy);
+        seg = held.ok ? held : candidate;
+        if (!seg.ok) {
+          state.autoLock = null;
+          state.pendingAutoLock = null;
+        }
+      }
+    }
 
     const pc = $('preview-canvas');
     const pw = seg.w || 156;
@@ -594,11 +641,12 @@
         dimAlpha: 0.34,
         outlineColor,
         outlineAlpha: 245,
-        thickness: 2
+        thickness: 2,
+        clearFirst: true
       });
       if (!state.hasUserTap) {
-        state.tapNormX = seg.cx;
-        state.tapNormY = seg.cy;
+        state.tapNormX = state.autoLock ? state.autoLock.cx : seg.cx;
+        state.tapNormY = state.autoLock ? state.autoLock.cy : seg.cy;
         updateReticlePosition(false);
       }
       updateTargetHud('locked', seg.isShiny);
@@ -621,6 +669,8 @@
   function openStudio(initialSource = 'camera', mode = 'object', recutFind = null) {
     state.recuttingFindId = recutFind ? recutFind.id : null;
     state.hasUserTap = false;
+    state.autoLock = null;
+    state.pendingAutoLock = null;
     state.tapNormX = 0.5;
     state.tapNormY = 0.5;
     setStudioMode(recutFind ? recutFind.kind : mode);
@@ -814,8 +864,19 @@
     openRefineStep(seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.');
   }
 
+  function pushRefineHistory() {
+    if (!state.workMask) return;
+    state.refineMaskHistory.push(new Uint8Array(state.workMask));
+    if (state.refineMaskHistory.length > 15) state.refineMaskHistory.shift();
+    const undoBtn = $('btn-refine-undo');
+    if (undoBtn) undoBtn.classList.remove('hidden');
+  }
+
   function openRefineStep(bannerText) {
     stopLivePreviewLoop();
+    state.refineMaskHistory = [];
+    const undoBtn = $('btn-refine-undo');
+    if (undoBtn) undoBtn.classList.add('hidden');
     $('studio-point').classList.add('hidden');
     $('studio-refine').classList.remove('hidden');
     $('refine-banner').textContent = bannerText;
@@ -828,26 +889,29 @@
     rc.width = w; rc.height = h;
     const ctx = rc.getContext('2d');
 
-    ctx.save();
-    ctx.filter = 'blur(4px) brightness(0.42)';
+    // Draw crisp full source photo dimmed with a translucent dark veil so background stays clearly visible
     ctx.drawImage(state.sourceCanvas, 0, 0);
-    ctx.restore();
+    ctx.fillStyle = 'rgba(7, 12, 23, 0.54)';
+    ctx.fillRect(0, 0, w, h);
 
-    if (state.workMask) {
-      MagpieCutter.drawMaskContourOverlay(ctx, state.workMask, w, h, w, h, {
-        dimAlpha: 0,
-        outlineColor: [245, 239, 226],
-        outlineAlpha: 235,
-        thickness: 2
-      });
-    }
-
+    // Draw selected cutout pixels at full brightness on top
     const fg = new ImageData(new Uint8ClampedArray(state.sourceImageData.data), w, h);
     for (let i = 0; i < w * h; i++) if (!state.workMask || state.workMask[i] < 128) fg.data[i * 4 + 3] = 0;
     const tmp = document.createElement('canvas');
     tmp.width = w; tmp.height = h;
     tmp.getContext('2d').putImageData(fg, 0, 0);
     ctx.drawImage(tmp, 0, 0);
+
+    // Draw crisp gold contour around the selection without clearing the dimmed photo
+    if (state.workMask) {
+      MagpieCutter.drawMaskContourOverlay(ctx, state.workMask, w, h, w, h, {
+        dimAlpha: 0,
+        outlineColor: [244, 196, 48],
+        outlineAlpha: 245,
+        thickness: 2,
+        clearFirst: false
+      });
+    }
   }
 
   function applyBrushAt(canvasX, canvasY, isAdd) {
@@ -1140,6 +1204,8 @@
     $('btn-reset-target').addEventListener('click', (e) => {
       e.stopPropagation();
       state.hasUserTap = false;
+      state.autoLock = null;
+      state.pendingAutoLock = null;
       haptic('tap');
       refreshLivePreview();
     });
@@ -1147,6 +1213,14 @@
     $('btn-snatch').addEventListener('click', () => runSnatch(false));
     $('btn-keep-full').addEventListener('click', () => runSnatch(true));
     $('btn-refine-full').addEventListener('click', () => runSnatch(true));
+    $('btn-refine-undo').addEventListener('click', () => {
+      if (state.refineMaskHistory.length === 0) return;
+      state.workMask = state.refineMaskHistory.pop();
+      $('btn-refine-undo').classList.toggle('hidden', state.refineMaskHistory.length === 0);
+      $('refine-banner').textContent = 'Undone.';
+      haptic('tap');
+      drawRefinePreview();
+    });
     $('btn-refine-back').addEventListener('click', () => {
       $('studio-refine').classList.add('hidden');
       $('studio-point').classList.remove('hidden');
@@ -1166,10 +1240,19 @@
     };
     rc.addEventListener('pointerdown', (e) => {
       const pt = getRefineCoords(e);
+      pushRefineHistory();
       if (state.refineTool === 'tap') {
-        const seg = MagpieCutter.segmentSubject(state.sourceImageData, pt.nx, pt.ny);
-        state.workMask = seg.mask;
-        $('refine-banner').textContent = seg.ok ? (seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.') : 'Tap the object you want.';
+        const hasExisting = state.workMask && state.workMask.some((v) => v >= 128);
+        if (hasExisting && typeof MagpieCutter.smartAddRegionAt === 'function') {
+          const added = MagpieCutter.smartAddRegionAt(state.sourceImageData, state.workMask, pt.nx, pt.ny);
+          state.workMask = added.mask;
+          $('refine-banner').textContent = added.added > 20 ? 'Added whole part.' : 'Tap another part to add.';
+        } else {
+          const seg = MagpieCutter.segmentSubject(state.sourceImageData, pt.nx, pt.ny);
+          state.workMask = seg.mask;
+          $('refine-banner').textContent = seg.ok ? (seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.') : 'Tap the object you want.';
+        }
+        haptic('tap');
         drawRefinePreview();
       } else {
         state.isBrushing = true; rc.setPointerCapture(e.pointerId); applyBrushAt(pt.x, pt.y, state.refineTool === 'add');
