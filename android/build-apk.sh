@@ -43,6 +43,9 @@ mkdir -p "$ROOT/dist" "$ROOT/android/build/compiled_res" "$ROOT/android/build/ge
 rm -rf "$ROOT/android/assets/www"
 mkdir -p "$ROOT/android/assets"
 cp -r "$ROOT/web" "$ROOT/android/assets/www"
+# What the perched magpie sees with (android/brain/README.md). The website does not need it.
+mkdir "$ROOT/android/assets/www/brain"
+cp "$ROOT"/android/brain/{*.js,*.mjs,*.wasm,*.onnx,LICENSE.txt} "$ROOT/android/assets/www/brain/"
 
 "$BT/aapt2" compile --dir "$ROOT/android/res" -o "$ROOT/android/build/compiled_res/res.zip"
 "$BT/aapt2" link \
