@@ -8,6 +8,7 @@ const ASSETS = [
   './storage.js',
   './cloud.js',
   './flight.js',
+  './nest.js',
   './app.js',
   './manifest.webmanifest',
   './icons/icon.svg',
