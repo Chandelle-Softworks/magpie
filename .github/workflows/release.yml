@@ -46,6 +46,8 @@ jobs:
           java -cp "$RUNNER_TEMP/java-test:$RUNNER_TEMP/json.jar" com.chandellesoftworks.magpie.ReleaseTest
           javac -cp "$RUNNER_TEMP/json.jar" -d "$RUNNER_TEMP/java-test" android/src/com/chandellesoftworks/magpie/OneDrive.java android/test/OneDriveTest.java
           java -cp "$RUNNER_TEMP/java-test:$RUNNER_TEMP/json.jar" com.chandellesoftworks.magpie.OneDriveTest
+          javac -d "$RUNNER_TEMP/java-test" android/src/com/chandellesoftworks/magpie/Pixels.java android/test/PixelsTest.java
+          java -cp "$RUNNER_TEMP/java-test" com.chandellesoftworks.magpie.PixelsTest
       - name: Install SVG renderer for Android icons
         run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
       - name: Restore release signing key

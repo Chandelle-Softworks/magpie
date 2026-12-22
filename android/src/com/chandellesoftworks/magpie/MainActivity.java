@@ -134,10 +134,10 @@ public class MainActivity extends Activity {
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
-    /** On screen, or waiting on a picker it opened: installing now would interrupt the user. */
+    /** On screen, waiting on a picker it opened, or out over other apps: installing now would interrupt the user. */
     static boolean inUse() {
         MainActivity activity = current;
-        return front != null || (activity != null && activity.awaitingResult);
+        return front != null || (activity != null && activity.awaitingResult) || PerchService.awake();
     }
 
     @Override
@@ -151,12 +151,14 @@ public class MainActivity extends Activity {
         super.onResume();
         awaitingResult = false;
         front = this;
+        PerchService.nestOpened(true);
         checkForUpdate();
     }
 
     @Override
     protected void onPause() {
         if (front == this) front = null;
+        PerchService.nestOpened(false);
         super.onPause();
     }
 
@@ -245,6 +247,15 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             String escaped = payload.replace("\\", "\\\\").replace("'", "\\'");
             webView.evaluateJavascript("window.MagpieReceiveSharedImage && window.MagpieReceiveSharedImage('" + escaped + "');", null);
+        });
+    }
+
+    /** She has gone out or come home. note is something to tell the user, or null. */
+    void perchChanged(String note) {
+        runOnUiThread(() -> {
+            if (webView == null || !pageLoaded) return;
+            webView.evaluateJavascript("window.MagpiePerchChanged && window.MagpiePerchChanged("
+                    + (note == null ? "null" : JSONObject.quote(note)) + ");", null);
         });
     }
 
@@ -613,6 +624,26 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void installUpdate() {
             runOnUiThread(MainActivity.this::installUpdate);
+        }
+
+        @JavascriptInterface
+        public String perchStatus() {
+            return "{\"out\":" + PerchService.out() + ",\"auto\":" + PerchService.auto(MainActivity.this) + "}";
+        }
+
+        @JavascriptInterface
+        public void startPerch() {
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PerchActivity.class)));
+        }
+
+        @JavascriptInterface
+        public void stopPerch() {
+            PerchService.callHome();
+        }
+
+        @JavascriptInterface
+        public void setPerchAuto(boolean on) {
+            PerchService.setAuto(MainActivity.this, on);
         }
 
         @JavascriptInterface

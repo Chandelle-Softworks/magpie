@@ -1,10 +1,11 @@
-const CACHE_NAME = 'magpie-v0.11.0';
+const CACHE_NAME = 'magpie-v0.12.0';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './oklab.js',
   './cutter.js',
+  './taste.js',
   './storage.js',
   './cloud.js',
   './flight.js',

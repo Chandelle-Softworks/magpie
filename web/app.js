@@ -14,6 +14,8 @@
     'No regrets.'
   ];
 
+  const HUNGRY_QUIPS = ['Hungry.', 'Feed me first.', 'I can’t hear you over my stomach.'];
+
   const DISCARD_QUIPS = [
     'Out it goes.',
     'Not shiny enough.',
@@ -46,6 +48,8 @@
     // Tapped open from the nest; gets the turn knob when its sheet closes
     lookedAt: null,
     knobTimer: null,
+    // Too hungry to do as she is told: she ignores advice and fetches back what was flung out
+    hungry: false,
 
     // Studio state
     studioMode: 'object',
@@ -91,6 +95,100 @@
       MagpieCloud.scheduleAutoBackup();
     }
   }
+
+  // ---- The magpie's mind: what she learns, and being fed ----
+  const FETCH_EVERY_MS = 40000;
+  const FETCH_CHANCE = 0.3;
+
+  async function changeTaste(change) {
+    const taste = await MagpieStore.updateSetting('taste', change);
+    queueCloudBackup();
+    showHunger(taste);
+    return taste;
+  }
+
+  // Tells her what became of a find. False if she was too hungry to listen. She can only learn from
+  // finds she has had a look at (perch.js gives them one while she is out).
+  async function teachMagpie(find, kind) {
+    const look = find.look || ((await MagpieStore.getFind(find.id)) || {}).look;
+    let heard = !state.hungry;
+    if (look) await changeTaste((t) => { const res = MagpieTaste.teach(t, find.id, kind, look); heard = res.heard; return res.taste; });
+    return heard;
+  }
+
+  function showHunger(taste) {
+    state.hungry = MagpieTaste.hungry(taste);
+    $('btn-treat').classList.toggle('hidden', !state.hungry || $('nest-watcher').classList.contains('hidden'));
+    $('perch-hunger').textContent = state.hungry
+      ? 'Hungry. She won’t learn, and she fetches back what you fling out.'
+      : 'Fed. She’s listening.';
+  }
+
+  async function checkHunger() {
+    // Her first meal is on the house: a new magpie gets hungry a day after she arrives
+    showHunger(await MagpieStore.updateSetting('taste', (t) => {
+      const taste = MagpieTaste.tidy(t);
+      return taste.fedAt ? taste : { ...taste, fedAt: Date.now() };
+    }));
+  }
+
+  async function feedMagpie() {
+    let learned = 0;
+    await changeTaste((t) => { const res = MagpieTaste.feed(t); learned = res.learned; return res.taste; });
+    haptic('stash');
+    nudgeWatcher();
+    showToast(learned ? `Fed. She thought over ${learned} thing${learned === 1 ? '' : 's'} you told her.` : 'Fed. She’s listening.');
+  }
+
+  // Hungry, she goes out and brings back something you flung out
+  async function fetchFlungBack() {
+    if (!state.hungry || document.hidden || state.flight || state.held || state.building || tossUndoShowing()) return;
+    if (document.querySelector('.modal:not(.hidden)') || Math.random() > FETCH_CHANCE) return;
+    const mine = (await MagpieStore.getFlung()).filter(({ find }) => find.nestId === state.activeNestId || !state.nests.some((n) => n.id === find.nestId));
+    if (!mine.length) return;
+    const find = { ...mine[Math.floor(Math.random() * mine.length)].find, nestId: state.activeNestId, updatedAt: Date.now() };
+    find.zIndex = ++state.maxZ;
+    find.x = Math.max(0.12, Math.min(0.88, find.x ?? 0.5));
+    find.y = Math.max(0.14, Math.min(0.86, find.y ?? 0.5));
+    await MagpieStore.saveFind(find);
+    await MagpieStore.dropFlung(find.id);
+    state.finds = [...state.finds.filter((f) => f.id !== find.id), find];
+    queueCloudBackup();
+    state.layerIndex = 0;
+    await carryToNest(find, () => showToast('She’s hungry. She wants this back.'));
+  }
+
+  // What she brought in while she was out over other apps
+  async function welcomeHaul() {
+    const brought = await MagpieStore.getSetting('perchHaul', 0);
+    if (!brought) return;
+    await MagpieStore.updateSetting('perchHaul', (n) => Math.max(0, (n || 0) - brought));
+    state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
+    state.maxZ = state.finds.reduce((m, f) => Math.max(m, f.zIndex || 10), state.maxZ);
+    render();
+    queueCloudBackup();
+    if (!tossUndoShowing()) showToast(brought === 1 ? 'She brought something home.' : `She brought ${brought} things home.`);
+  }
+
+  // ---- Sending her out over other apps (Android only) ----
+  const perchBridge = window.MagpieAndroid && typeof window.MagpieAndroid.startPerch === 'function' ? window.MagpieAndroid : null;
+
+  function refreshPerchUI() {
+    if (!perchBridge) return;
+    const { out, auto } = JSON.parse(perchBridge.perchStatus());
+    $('perch-out').classList.remove('hidden');
+    $('btn-perch').textContent = out ? 'Call her home' : 'Send her out';
+    $('btn-perch').dataset.out = out ? '1' : '';
+    $('toggle-perch-auto').checked = auto;
+  }
+
+  // The Android app calls this when she has gone out or come home
+  window.MagpiePerchChanged = function (note) {
+    refreshPerchUI();
+    welcomeHaul();
+    checkHunger();
+    if (note) showToast(note);
+  };
 
   function formatRelativeSync(ts) {
     if (!ts) return 'Not backed up yet';
@@ -520,6 +618,7 @@
     const empty = state.finds.length === 0;
     $('empty-state').classList.toggle('hidden', !empty || state.isGridView);
     $('nest-watcher').classList.toggle('hidden', empty || state.isGridView);
+    $('btn-treat').classList.toggle('hidden', !state.hungry || empty || state.isGridView);
 
     const { visible, totalLayers } = getVisibleLayerFinds();
     const showLayers = !state.isGridView && totalLayers > 1;
@@ -1633,6 +1732,7 @@
       const existing = state.finds.find((f) => f.id === state.recuttingFindId);
       if (existing) {
         Object.assign(existing, payload, { updatedAt: Date.now() });
+        delete existing.look;
         await MagpieStore.saveFind(existing);
         queueCloudBackup();
         await carryToNest(existing, () => showToast('Stashed.'));
@@ -1671,14 +1771,18 @@
   }
 
   // Takes a find out at once. Undo covers everything tossed while it is on screen, not just the last.
-  async function tossOut(find, line) {
+  // Flung finds she can still fetch back when hungry; thrown out from its sheet, a find is gone for good.
+  async function tossOut(find, line, flung = false) {
     const earlier = tossUndoShowing() ? state.lastUndoAction.finds : [];
     const finds = [...earlier, { ...find }];
     state.finds = state.finds.filter((f) => f.id !== find.id);
     render();
     showToast(finds.length > 1 ? `${finds.length} tossed out.` : line, { type: 'discard', finds });
+    const heard = await teachMagpie(find, 'flung');
+    if (flung) await MagpieStore.addFlung(find);
     await MagpieStore.deleteFind(find.id);
     queueCloudBackup();
+    if (!heard && flung && tossUndoShowing() && state.lastUndoAction.finds === finds) $('toast-text').textContent = `${line} She’s too hungry to care.`;
   }
 
   // It sails off the way it was thrown
@@ -1712,7 +1816,7 @@
   // Flicked over the rim: no questions asked
   function flingOut(el, find, vx, vy) {
     throwOff(el, find, vx, vy);
-    tossOut(find, DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)]);
+    tossOut(find, DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)], true);
   }
 
   async function discardFindWithAnimation(find) {
@@ -1827,6 +1931,7 @@
       row.innerHTML = `<span class="serif-title">${escapeHtml(nest.name)}</span><span>${nest.id === state.activeNestId ? 'Active' : 'Open'}</span>`;
       row.addEventListener('click', async () => {
         state.activeNestId = nest.id; state.layerIndex = 0;
+        MagpieStore.setSetting('activeNest', nest.id);
         state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
         finishFlight();
         $('nests-modal').classList.add('hidden'); render();
@@ -1858,7 +1963,10 @@
     $('nest-watcher').addEventListener('click', () => {
       nudgeWatcher();
       haptic('tap');
-      if (!tossUndoShowing()) showToast(WATCHER_QUIPS[Math.floor(Math.random() * WATCHER_QUIPS.length)]);
+      if (!tossUndoShowing()) {
+        const quips = state.hungry ? HUNGRY_QUIPS : WATCHER_QUIPS;
+        showToast(quips[Math.floor(Math.random() * quips.length)]);
+      }
     });
 
     $('btn-glint-search').addEventListener('click', () => {
@@ -2143,7 +2251,8 @@
       queueCloudBackup();
       document.querySelectorAll('.level-btn').forEach((b) => b.classList.toggle('active', b.dataset.level === find.level));
       render();
-      if (find.level === 'mine') { haptic('mine'); showToast('Mine.'); }
+      const heard = await teachMagpie(find, find.level === 'shiny' ? (find.swooped ? 'kept' : 'chosen') : 'mine');
+      if (find.level === 'mine') { haptic('mine'); showToast(heard ? 'Mine.' : 'Mine. She’s too hungry to notice.'); }
     }));
 
     $('btn-swatch-find').addEventListener('click', () => {
@@ -2193,6 +2302,7 @@
       if (act.type === 'stash') {
         state.finds = state.finds.filter((f) => f.id !== act.findId);
         await MagpieStore.deleteFind(act.findId);
+        await changeTaste((t) => MagpieTaste.forget(t, act.findId));
         queueCloudBackup();
         render();
       } else if (act.type === 'piece') {
@@ -2212,7 +2322,12 @@
       } else if (act.type === 'discard') {
         const now = Date.now();
         const restored = act.finds.map((f, i) => ({ ...f, updatedAt: now + i }));
-        for (const f of restored) await MagpieStore.saveFind(f);
+        for (const f of restored) {
+          await MagpieStore.saveFind(f);
+          await MagpieStore.dropFlung(f.id);
+          await changeTaste((t) => MagpieTaste.forget(t, f.id));
+          await teachMagpie(f, f.swooped ? 'kept' : 'chosen');
+        }
         queueCloudBackup();
         // The nest may have been switched since; those finds are back in their own nest
         const here = restored.filter((f) => f.nestId === state.activeNestId);
@@ -2231,6 +2346,7 @@
       const name = $('new-nest-input').value.trim(); if (!name) return;
       const nest = { id: 'nest-' + Date.now(), name, createdAt: Date.now() };
       await MagpieStore.saveNest(nest); state.nests.push(nest); state.activeNestId = nest.id;
+      MagpieStore.setSetting('activeNest', nest.id);
       queueCloudBackup();
       $('new-nest-input').value = ''; state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
       $('nests-modal').classList.add('hidden'); render();
@@ -2239,8 +2355,24 @@
     $('btn-settings').addEventListener('click', () => {
       $('toggle-reduce-motion').checked = state.reduceMotion;
       refreshCloudUI();
+      refreshPerchUI();
       $('settings-modal').classList.remove('hidden');
     });
+    $('btn-treat').addEventListener('click', feedMagpie);
+    $('btn-perch-feed').addEventListener('click', feedMagpie);
+    $('btn-perch').addEventListener('click', () => {
+      if (!perchBridge) return;
+      if ($('btn-perch').dataset.out) perchBridge.stopPerch();
+      else perchBridge.startPerch();
+    });
+    $('toggle-perch-auto').addEventListener('change', (e) => { if (perchBridge) perchBridge.setPerchAuto(e.target.checked); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      welcomeHaul();
+      checkHunger();
+      refreshPerchUI();
+    });
+    setInterval(async () => { if (!document.hidden) { await checkHunger(); await fetchFlungBack(); } }, FETCH_EVERY_MS);
     $('btn-settings-close').addEventListener('click', () => $('settings-modal').classList.add('hidden'));
     $('toggle-reduce-motion').addEventListener('change', async (e) => {
       state.reduceMotion = e.target.checked; document.body.classList.toggle('reduce-motion', state.reduceMotion);
@@ -2376,6 +2508,7 @@
     bindEvents();
     state.nests = await MagpieStore.ensureDefaultNest();
     state.activeNestId = state.nests[0].id;
+    MagpieStore.setSetting('activeNest', state.activeNestId);
     state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
     state.maxZ = state.finds.reduce((m, f) => Math.max(m, f.zIndex || 10), 10);
     const savedRM = await MagpieStore.getSetting('reduceMotion', null);
@@ -2386,6 +2519,9 @@
       refreshCloudUI();
     }
     render();
+    refreshPerchUI();
+    await checkHunger();
+    await welcomeHaul();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
