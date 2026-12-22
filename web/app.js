@@ -1,0 +1,459 @@
+// Magpie — Have shiny things. Look at them.
+(function () {
+  'use strict';
+  const LAYER_SIZE = 40;
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    nests: [], activeNestId: 'nest-main', finds: [], layerIndex: 0, isGridView: false,
+    glintQuery: '', glintRgb: null,
+    reduceMotion: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    lastUndoFindId: null, toastTimer: null, maxZ: 10,
+    studioMode: 'object', cameraStream: null, isLiveCamera: false,
+    sourceCanvas: null, sourceImageData: null, workMask: null,
+    refineTool: 'tap', isBrushing: false, tapNormX: 0.5, tapNormY: 0.5,
+    pickedColor: { r: 244, g: 196, b: 48, hex: '#F4C430', name: 'Tarnished Brass' },
+    recuttingFindId: null, inspectingFindId: null
+  };
+
+  function haptic(kind) {
+    try {
+      if (window.MagpieAndroid && typeof window.MagpieAndroid.haptic === 'function') window.MagpieAndroid.haptic(kind);
+      else if (navigator.vibrate) navigator.vibrate(kind === 'mine' ? [18, 30, 22] : 14);
+    } catch (_) {}
+  }
+
+  function showToast(text, undoFindId = null) {
+    $('toast-text').textContent = text;
+    state.lastUndoFindId = undoFindId;
+    $('btn-toast-undo').classList.toggle('hidden', !undoFindId);
+    $('toast').classList.remove('hidden');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { $('toast').classList.add('hidden'); state.lastUndoFindId = null; }, undoFindId ? 4800 : 2600);
+  }
+
+  function showBirdMoment(line, durationMs = 950) {
+    return new Promise((resolve) => {
+      $('bird-speech').textContent = line;
+      const overlay = $('bird-overlay'), flight = $('bird-flight');
+      overlay.classList.remove('hidden');
+      if (!state.reduceMotion) { flight.style.animation = 'none'; void flight.offsetWidth; flight.style.animation = ''; }
+      setTimeout(() => { overlay.classList.add('hidden'); resolve(); }, state.reduceMotion ? Math.min(480, durationMs) : durationMs);
+    });
+  }
+
+  function computeGlintScores() {
+    const q = state.glintQuery.trim().toLowerCase(), hasSearch = Boolean(q || state.glintRgb), scores = new Map();
+    if (!hasSearch) return { hasSearch: false, scores, matchCount: state.finds.length };
+    let targetRgb = state.glintRgb, recipe = null;
+    if (!targetRgb && q) {
+      if (MagpieColor.GLINT_RECIPES[q]) recipe = MagpieColor.GLINT_RECIPES[q];
+      else if (MagpieColor.NAMED_COLORS[q]) targetRgb = MagpieColor.hexToRgb(MagpieColor.NAMED_COLORS[q]);
+      else if (/^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(q)) targetRgb = MagpieColor.hexToRgb(q);
+    }
+    let matchCount = 0;
+    for (const f of state.finds) {
+      let score = 0;
+      if (recipe) score = MagpieColor.scorePaletteAgainstRecipe(f.palette, recipe);
+      else if (targetRgb) score = MagpieColor.scorePaletteAgainstRgb(f.palette, targetRgb.r, targetRgb.g, targetRgb.b);
+      if (q) {
+        const hay = [f.note, f.fontName, f.colorName, f.hex, f.title, f.kind].filter(Boolean).join(' ').toLowerCase();
+        if (hay.includes(q)) score = Math.max(score, 0.92);
+      }
+      const matched = score >= 0.34;
+      if (matched) matchCount++;
+      scores.set(f.id, { score, matched });
+    }
+    return { hasSearch: true, scores, matchCount };
+  }
+
+  function getVisibleLayerFinds() {
+    const mine = state.finds.filter((f) => f.level === 'mine');
+    const rest = state.finds.filter((f) => f.level !== 'mine').sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    const slotsPerLayer = Math.max(10, LAYER_SIZE - mine.length);
+    const totalLayers = Math.max(1, Math.ceil(rest.length / slotsPerLayer));
+    if (state.layerIndex >= totalLayers) state.layerIndex = totalLayers - 1;
+    if (state.layerIndex < 0) state.layerIndex = 0;
+    const start = state.layerIndex * slotsPerLayer;
+    const slice = rest.slice(start, start + slotsPerLayer);
+    return { visible: state.layerIndex === 0 ? [...slice, ...mine] : slice, totalLayers };
+  }
+
+  function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  function buildFindVisual(find) {
+    if (find.kind === 'color') {
+      const card = document.createElement('div'); card.className = 'paint-chip-card';
+      card.innerHTML = `<div class="paint-chip-swatch" style="background:${find.hex || '#F4C430'}"></div><div class="paint-chip-hex">${find.hex || '#F4C430'}</div><div class="paint-chip-name">${escapeHtml(find.colorName || 'Shiny Swatch')}</div>`;
+      return card;
+    }
+    const img = document.createElement('img'); img.src = find.stickerDataUrl; img.alt = find.note || find.fontName || find.title || 'Shiny find'; img.draggable = false;
+    return img;
+  }
+
+  function render() {
+    const activeNest = state.nests.find((n) => n.id === state.activeNestId) || state.nests[0];
+    $('nest-name').textContent = activeNest && activeNest.name !== 'My Nest' ? activeNest.name : 'Magpie';
+    $('nest-count').textContent = String(state.finds.length);
+    const { hasSearch, scores, matchCount } = computeGlintScores();
+    const statusEl = $('glint-status');
+    if (hasSearch) {
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = matchCount > 0 ? `${matchCount} shiny match${matchCount === 1 ? '' : 'es'} glinting at the top.` : 'Nothing that glints like that.';
+    } else statusEl.classList.add('hidden');
+    $('empty-state').classList.toggle('hidden', state.finds.length > 0 || state.isGridView);
+    const { visible, totalLayers } = getVisibleLayerFinds();
+    const showLayers = !state.isGridView && totalLayers > 1;
+    $('layer-bar').classList.toggle('hidden', !showLayers);
+    if (showLayers) {
+      $('layer-label').textContent = state.layerIndex === 0 ? `Top Layer · 1 / ${totalLayers}` : `Depth ${state.layerIndex + 1} / ${totalLayers}`;
+      $('btn-layer-up').disabled = state.layerIndex === 0;
+      $('btn-layer-down').disabled = state.layerIndex >= totalLayers - 1;
+    }
+    if (state.isGridView) { $('nest-canvas').classList.add('hidden'); $('grid-view').classList.remove('hidden'); renderGridView(hasSearch, scores); }
+    else { $('grid-view').classList.add('hidden'); $('nest-canvas').classList.remove('hidden'); renderNestCanvas(hasSearch ? state.finds : visible, hasSearch, scores); }
+  }
+
+  function renderNestCanvas(items, hasSearch, scores) {
+    const canvas = $('nest-canvas');
+    canvas.querySelectorAll('.nest-item').forEach((el) => el.remove());
+    const rect = canvas.getBoundingClientRect();
+    const cw = Math.max(320, rect.width || window.innerWidth), ch = Math.max(420, rect.height || window.innerHeight - 160);
+    for (const find of items) {
+      const el = document.createElement('div'); el.className = 'nest-item';
+      if (find.level === 'mine') el.classList.add('mine-tier'); else if (find.level === 'very_shiny') el.classList.add('very-shiny-tier');
+      if (hasSearch) { const info = scores.get(find.id); el.classList.add(info && info.matched ? 'glinting' : 'dimmed'); }
+      el.style.left = `${Math.round((find.x ?? 0.5) * cw)}px`;
+      el.style.top = `${Math.round((find.y ?? 0.5) * ch)}px`;
+      el.style.zIndex = String(find.zIndex || 10);
+      el.style.transform = `translate(-50%, -50%) rotate(${find.angle ?? 0}deg) scale(${find.scale ?? 1})`;
+      el.dataset.id = find.id;
+      el.appendChild(buildFindVisual(find));
+      attachNestItemInteractions(el, find, canvas);
+      canvas.appendChild(el);
+    }
+  }
+
+  function attachNestItemInteractions(el, find, canvas) {
+    let startX = 0, startY = 0, origPx = 0, origPy = 0, moved = false, activePointerId = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.stopPropagation(); activePointerId = e.pointerId; el.setPointerCapture(e.pointerId);
+      startX = e.clientX; startY = e.clientY;
+      const rect = canvas.getBoundingClientRect(); origPx = (find.x ?? 0.5) * rect.width; origPy = (find.y ?? 0.5) * rect.height; moved = false;
+      state.maxZ++; find.zIndex = state.maxZ; el.style.zIndex = String(find.zIndex);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (activePointerId !== e.pointerId) return;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 6) moved = true; if (!moved) return;
+      const rect = canvas.getBoundingClientRect();
+      find.x = Math.max(0.06, Math.min(0.94, (origPx + dx) / rect.width));
+      find.y = Math.max(0.08, Math.min(0.92, (origPy + dy) / rect.height));
+      el.style.left = `${Math.round(find.x * rect.width)}px`; el.style.top = `${Math.round(find.y * rect.height)}px`;
+    });
+    const finish = (e) => { if (activePointerId !== e.pointerId) return; activePointerId = null; if (moved) MagpieStore.saveFind(find); else openInspector(find.id); };
+    el.addEventListener('pointerup', finish); el.addEventListener('pointercancel', finish);
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.shiftKey) find.angle = ((find.angle || 0) + (e.deltaY > 0 ? 7 : -7)) % 360;
+      else find.scale = Math.max(0.55, Math.min(1.85, (find.scale || 1) + (e.deltaY > 0 ? -0.07 : 0.07)));
+      el.style.transform = `translate(-50%, -50%) rotate(${find.angle || 0}deg) scale(${find.scale || 1})`;
+      MagpieStore.saveFind(find);
+    }, { passive: false });
+  }
+
+  function renderGridView(hasSearch, scores) {
+    const grid = $('grid-view'); grid.innerHTML = '';
+    if (state.finds.length === 0) { grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:48px 16px;color:var(--muted)" class="serif-title">Nothing shiny. Tragic.</div>'; return; }
+    const sorted = [...state.finds].sort((a, b) => {
+      if (hasSearch) { const sa = (scores.get(a.id) || {}).score || 0, sb = (scores.get(b.id) || {}).score || 0; if (sb !== sa) return sb - sa; }
+      const rank = { mine: 3, very_shiny: 2, shiny: 1 };
+      return rank[b.level] !== rank[a.level] ? rank[b.level] - rank[a.level] : b.createdAt - a.createdAt;
+    });
+    for (const find of sorted) {
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'grid-card'; btn.setAttribute('role', 'listitem');
+      if (hasSearch) { const info = scores.get(find.id); btn.classList.add(info && info.matched ? 'glinting' : 'dimmed'); }
+      btn.appendChild(buildFindVisual(find));
+      const meta = document.createElement('div'); meta.className = 'grid-card-meta';
+      meta.textContent = (find.level === 'mine' ? '♛ ' : find.level === 'very_shiny' ? '✦✦ ' : '✦ ') + (find.note || find.fontName || find.colorName || find.title || find.kind);
+      btn.appendChild(meta); btn.addEventListener('click', () => openInspector(find.id)); grid.appendChild(btn);
+    }
+  }
+
+  function rummageNest() {
+    if (state.finds.length === 0) { showToast('Nothing shiny. Tragic.'); return; }
+    haptic('rummage'); state.layerIndex = 0; const now = Date.now();
+    const shuffled = [...state.finds].sort(() => Math.random() - 0.5);
+    shuffled.forEach((f, idx) => { f.x = 0.16 + Math.random() * 0.68; f.y = 0.16 + Math.random() * 0.66; f.angle = Math.round((Math.random() - 0.5) * 38); f.zIndex = 10 + idx; f.updatedAt = now - idx * 50; MagpieStore.saveFind(f); });
+    state.maxZ = 15 + shuffled.length; render(); showToast('Rummaged the nest.');
+  }
+
+  let lastShakeTime = 0;
+  window.addEventListener('devicemotion', (e) => {
+    const acc = e.accelerationIncludingGravity; if (!acc) return;
+    if (Math.hypot(acc.x || 0, acc.y || 0, acc.z || 0) > 24 && Date.now() - lastShakeTime > 1600) {
+      lastShakeTime = Date.now(); if ($('studio-modal').classList.contains('hidden')) rummageNest();
+    }
+  });
+
+  function openStudio(initialSource = 'camera', mode = 'object', recutFind = null) {
+    state.recuttingFindId = recutFind ? recutFind.id : null;
+    setStudioMode(recutFind ? recutFind.kind : mode);
+    $('studio-modal').classList.remove('hidden'); $('studio-point').classList.remove('hidden'); $('studio-refine').classList.add('hidden');
+    state.tapNormX = 0.5; state.tapNormY = 0.5; updateReticlePosition();
+    if (recutFind && recutFind.originalDataUrl) { loadDataUrlIntoStudio(recutFind.originalDataUrl, true); return; }
+    if (initialSource === 'bench') { stopCamera(); loadBenchScene('brass-key'); } else startCameraOrFallback();
+  }
+  function closeStudio() { stopCamera(); $('studio-modal').classList.add('hidden'); state.recuttingFindId = null; }
+  function setStudioMode(mode) {
+    state.studioMode = mode;
+    document.querySelectorAll('.mode-tab').forEach((t) => t.classList.toggle('active', t.dataset.mode === mode));
+    $('color-loupe').classList.toggle('hidden', mode !== 'color');
+    $('btn-snatch').textContent = mode === 'color' ? 'Save Paint Chip' : mode === 'picture' ? 'Stash Print' : 'Snatch';
+    if (mode === 'color') sampleColorAtReticle();
+  }
+  async function startCameraOrFallback() {
+    stopCamera();
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false });
+        state.cameraStream = stream; state.isLiveCamera = true;
+        const vid = $('camera-video'); vid.srcObject = stream; vid.classList.remove('hidden'); $('source-canvas').classList.add('hidden'); await vid.play(); return;
+      } catch (_) {}
+    }
+    loadBenchScene('brass-key');
+  }
+  function stopCamera() {
+    if (state.cameraStream) { state.cameraStream.getTracks().forEach((t) => t.stop()); state.cameraStream = null; }
+    state.isLiveCamera = false; $('camera-video').classList.add('hidden'); $('source-canvas').classList.remove('hidden');
+  }
+  function loadBenchScene(sceneId) {
+    stopCamera();
+    document.querySelectorAll('.bench-chip').forEach((c) => c.classList.toggle('active', c.dataset.scene === sceneId));
+    setStudioSourceCanvas(MagpieCutter.createShinyTestScene(sceneId));
+    if (sceneId === 'bodoni-type') { setStudioMode('font'); $('input-font-name').value = 'Bodoni'; }
+    else if (sceneId === 'wax-seal') setStudioMode('stamp');
+    else if (state.studioMode === 'font') setStudioMode('object');
+  }
+  function setStudioSourceCanvas(canvas) {
+    const fitted = MagpieCutter.fitCanvas(canvas, 520);
+    state.sourceCanvas = fitted.canvas; state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
+    const view = $('source-canvas'); view.width = fitted.w; view.height = fitted.h; view.getContext('2d').drawImage(fitted.canvas, 0, 0); view.classList.remove('hidden');
+    if (state.studioMode === 'color') sampleColorAtReticle();
+  }
+  function loadDataUrlIntoStudio(dataUrl, autoSnatch = false) {
+    const img = new Image(); img.onload = () => { stopCamera(); setStudioSourceCanvas(img); if (autoSnatch) runSnatch(); }; img.src = dataUrl;
+  }
+  function updateReticlePosition() { $('reticle').style.left = `${(state.tapNormX * 100).toFixed(1)}%`; $('reticle').style.top = `${(state.tapNormY * 100).toFixed(1)}%`; }
+  function captureCurrentFrameToCanvas() {
+    if (state.isLiveCamera) { const fitted = MagpieCutter.fitCanvas($('camera-video'), 520); state.sourceCanvas = fitted.canvas; state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h); }
+    return state.sourceCanvas;
+  }
+  function sampleColorAtReticle() {
+    const c = captureCurrentFrameToCanvas(); if (!c || !state.sourceImageData) return;
+    const x = Math.max(0, Math.min(state.sourceImageData.width - 1, Math.round(state.tapNormX * state.sourceImageData.width)));
+    const y = Math.max(0, Math.min(state.sourceImageData.height - 1, Math.round(state.tapNormY * state.sourceImageData.height)));
+    const p = (y * state.sourceImageData.width + x) * 4;
+    const r = state.sourceImageData.data[p], g = state.sourceImageData.data[p + 1], b = state.sourceImageData.data[p + 2];
+    const hex = MagpieColor.rgbToHex(r, g, b), name = MagpieColor.nameColorPoetically(r, g, b);
+    state.pickedColor = { r, g, b, hex, name };
+    $('loupe-swatch').style.background = hex; $('loupe-hex').textContent = hex; $('loupe-name').textContent = name;
+  }
+  async function runSnatch(forceFullPhoto = false) {
+    captureCurrentFrameToCanvas(); if (!state.sourceCanvas || !state.sourceImageData) return;
+    haptic('snatch');
+    if (state.studioMode === 'color' && !forceFullPhoto) {
+      sampleColorAtReticle(); const { r, g, b, hex, name } = state.pickedColor; const lab = MagpieColor.rgbToOklab(r, g, b);
+      await showBirdMoment('Ooh, shiny.', 720);
+      await stashFind({ kind: 'color', hex, colorName: name, title: `${name} (${hex})`, palette: [{ hex, r, g, b, ...lab, weight: 1 }], stickerDataUrl: '', originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72) });
+      closeStudio(); return;
+    }
+    if (forceFullPhoto || state.studioMode === 'picture') {
+      const printUrl = MagpieCutter.renderPrintDataUrl(state.sourceCanvas);
+      const palette = MagpieColor.extractPaletteFromImageData(state.sourceImageData, null, 5);
+      await showBirdMoment('Ooh, shiny.', 750);
+      await stashFind({ kind: 'picture', title: 'Photo print', palette, stickerDataUrl: printUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72) });
+      closeStudio(); return;
+    }
+    const seg = MagpieCutter.segmentSubject(state.sourceImageData, null, null); state.workMask = seg.mask;
+    if (!seg.ok) { await showBirdMoment('Not shiny enough. Point at it?', 1050); openRefineStep('Not shiny enough. Point at it?'); return; }
+    await showBirdMoment('Ooh, shiny.', 820); openRefineStep('Ooh, shiny.');
+  }
+  function openRefineStep(bannerText) {
+    $('studio-point').classList.add('hidden'); $('studio-refine').classList.remove('hidden');
+    $('refine-banner').textContent = bannerText; $('font-name-row').classList.toggle('hidden', state.studioMode !== 'font');
+    drawRefinePreview();
+  }
+  function drawRefinePreview() {
+    const rc = $('refine-canvas'), w = state.sourceImageData.width, h = state.sourceImageData.height;
+    rc.width = w; rc.height = h; const ctx = rc.getContext('2d');
+    ctx.save(); ctx.filter = 'blur(5px) brightness(0.42)'; ctx.drawImage(state.sourceCanvas, 0, 0); ctx.restore();
+    const fg = new ImageData(new Uint8ClampedArray(state.sourceImageData.data), w, h);
+    for (let i = 0; i < w * h; i++) if (!state.workMask || state.workMask[i] < 128) fg.data[i * 4 + 3] = 0;
+    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h; tmp.getContext('2d').putImageData(fg, 0, 0);
+    ctx.save(); ctx.shadowColor = '#F4C430'; ctx.shadowBlur = 12; ctx.drawImage(tmp, 0, 0); ctx.restore();
+  }
+  function applyBrushAt(canvasX, canvasY, isAdd) {
+    if (!state.workMask || !state.sourceImageData) return;
+    const w = state.sourceImageData.width, h = state.sourceImageData.height, r = Math.max(12, Math.round(Math.min(w, h) * 0.045)), r2 = r * r, val = isAdd ? 255 : 0;
+    for (let y = Math.max(0, Math.round(canvasY - r)); y <= Math.min(h - 1, Math.round(canvasY + r)); y++) {
+      const dy = y - canvasY;
+      for (let x = Math.max(0, Math.round(canvasX - r)); x <= Math.min(w - 1, Math.round(canvasX + r)); x++) {
+        const dx = x - canvasX; if (dx * dx + dy * dy <= r2) state.workMask[y * w + x] = val;
+      }
+    }
+    drawRefinePreview();
+  }
+  async function confirmStashCutout() {
+    if (!state.workMask || !state.sourceImageData) return;
+    let count = 0; for (let i = 0; i < state.workMask.length; i++) if (state.workMask[i] >= 128) count++;
+    if (count < 40) { $('refine-banner').textContent = 'Not shiny enough. Point at it?'; return; }
+    const fontName = state.studioMode === 'font' ? $('input-font-name').value.trim() : '';
+    const stickerDataUrl = MagpieCutter.renderStickerDataUrl(state.sourceImageData, state.workMask, state.studioMode, fontName);
+    const palette = MagpieColor.extractPaletteFromImageData(state.sourceImageData, state.workMask, 5);
+    await stashFind({ kind: state.studioMode, fontName, note: fontName, title: fontName || (state.studioMode === 'stamp' ? 'Stamp' : state.studioMode === 'font' ? 'Font scrap' : 'Shiny find'), palette, stickerDataUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72) });
+    closeStudio();
+  }
+  async function stashFind(payload) {
+    haptic('stash');
+    if (state.recuttingFindId) {
+      const existing = state.finds.find((f) => f.id === state.recuttingFindId);
+      if (existing) { Object.assign(existing, payload, { updatedAt: Date.now() }); await MagpieStore.saveFind(existing); render(); showToast('Stashed.'); return; }
+    }
+    state.maxZ++; const now = Date.now();
+    const find = { id: 'find-' + now + '-' + Math.random().toString(36).slice(2, 7), nestId: state.activeNestId, kind: payload.kind || 'object', title: payload.title || 'Shiny find', fontName: payload.fontName || '', note: payload.note || '', hex: payload.hex || '', colorName: payload.colorName || '', level: 'shiny', stickerDataUrl: payload.stickerDataUrl || '', originalDataUrl: payload.originalDataUrl || '', palette: payload.palette || [], x: 0.24 + Math.random() * 0.52, y: 0.22 + Math.random() * 0.52, angle: Math.round((Math.random() - 0.5) * 26), scale: 1, zIndex: state.maxZ, createdAt: now, updatedAt: now };
+    state.finds.push(find); await MagpieStore.saveFind(find); state.layerIndex = 0; render(); showToast('Stashed.', find.id);
+  }
+  function openInspector(id) {
+    const find = state.finds.find((f) => f.id === id); if (!find) return; state.inspectingFindId = id;
+    if (find.kind === 'color') {
+      $('insp-img').classList.add('hidden'); const chip = $('insp-paint-chip'); chip.classList.remove('hidden');
+      chip.innerHTML = `<div class="paint-chip-swatch" style="height:105px;background:${find.hex}"></div><div class="paint-chip-hex" style="font-size:0.95rem">${find.hex}</div><div class="paint-chip-name" style="font-size:0.84rem">${escapeHtml(find.colorName || '')}</div>`;
+    } else { $('insp-paint-chip').classList.add('hidden'); $('insp-img').classList.remove('hidden'); $('insp-img').src = find.stickerDataUrl; }
+    document.querySelectorAll('.level-btn').forEach((b) => b.classList.toggle('active', b.dataset.level === find.level));
+    const pal = $('insp-palette'); pal.innerHTML = '';
+    (find.palette || []).forEach((sw) => { const d = document.createElement('div'); d.className = 'palette-dot'; d.style.background = sw.hex; d.title = `${sw.hex} (${Math.round((sw.weight || 0) * 100)}%)`; pal.appendChild(d); });
+    $('insp-note').value = find.note || find.fontName || '';
+    $('insp-date').textContent = 'Stashed ' + new Date(find.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    $('btn-insp-recut').classList.toggle('hidden', !find.originalDataUrl || find.kind === 'color');
+    $('inspector-modal').classList.remove('hidden');
+  }
+  function closeInspector() { $('inspector-modal').classList.add('hidden'); state.inspectingFindId = null; }
+  async function shareSingleFind(find) {
+    let dataUrl = find.stickerDataUrl;
+    if (find.kind === 'color') {
+      const c = document.createElement('canvas'); c.width = 360; c.height = 440; const ctx = c.getContext('2d');
+      ctx.fillStyle = '#F6F1E5'; ctx.fillRect(0, 0, 360, 440); ctx.fillStyle = find.hex || '#F4C430'; ctx.fillRect(24, 24, 312, 300);
+      ctx.fillStyle = '#1A2233'; ctx.font = '700 28px monospace'; ctx.fillText(find.hex || '#F4C430', 26, 372);
+      ctx.font = 'italic 22px Georgia, serif'; ctx.fillText(find.colorName || 'Shiny Swatch', 26, 408);
+      dataUrl = c.toDataURL('image/png');
+    }
+    const filename = `magpie-${find.id}.png`;
+    if (window.MagpieAndroid && typeof window.MagpieAndroid.shareImage === 'function') { window.MagpieAndroid.shareImage(dataUrl, filename, 'Ooh, shiny.'); return; }
+    try {
+      const blob = await (await fetch(dataUrl)).blob(), file = new File([blob], filename, { type: 'image/png' });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Magpie — Ooh, shiny.' }); return; }
+    } catch (_) {}
+    const a = document.createElement('a'); a.href = dataUrl; a.download = filename; a.click(); showToast('Fine. Sticker saved.');
+  }
+  function openNestsModal() {
+    const list = $('nests-list'); list.innerHTML = '';
+    for (const nest of state.nests) {
+      const row = document.createElement('button'); row.type = 'button'; row.className = 'nest-row' + (nest.id === state.activeNestId ? ' active' : '');
+      row.innerHTML = `<span class="serif-title">${escapeHtml(nest.name)}</span><span>${nest.id === state.activeNestId ? 'Active' : 'Open'}</span>`;
+      row.addEventListener('click', async () => { state.activeNestId = nest.id; state.layerIndex = 0; state.finds = await MagpieStore.getFindsByNest(state.activeNestId); $('nests-modal').classList.add('hidden'); render(); });
+      list.appendChild(row);
+    }
+    $('nests-modal').classList.remove('hidden');
+  }
+  function bindEvents() {
+    $('btn-glint-search').addEventListener('click', () => { const bar = $('glint-bar'); bar.classList.toggle('hidden'); $('btn-glint-search').classList.toggle('active', !bar.classList.contains('hidden')); if (!bar.classList.contains('hidden')) $('glint-text').focus(); });
+    $('glint-text').addEventListener('input', (e) => { state.glintQuery = e.target.value; state.glintRgb = null; $('btn-glint-clear').classList.toggle('hidden', !state.glintQuery); render(); });
+    document.querySelectorAll('.glint-chip[data-query]').forEach((chip) => chip.addEventListener('click', () => { state.glintQuery = chip.dataset.query; state.glintRgb = null; $('glint-text').value = state.glintQuery; $('btn-glint-clear').classList.remove('hidden'); render(); }));
+    $('glint-color-picker').addEventListener('input', (e) => { const hex = e.target.value.toUpperCase(); state.glintRgb = MagpieColor.hexToRgb(hex); state.glintQuery = hex; $('glint-text').value = hex; $('btn-glint-clear').classList.remove('hidden'); render(); });
+    $('btn-glint-clear').addEventListener('click', () => { state.glintQuery = ''; state.glintRgb = null; $('glint-text').value = ''; $('btn-glint-clear').classList.add('hidden'); render(); });
+    $('btn-grid-toggle').addEventListener('click', () => { state.isGridView = !state.isGridView; $('btn-grid-toggle').classList.toggle('active', state.isGridView); render(); });
+    $('btn-rummage').addEventListener('click', rummageNest);
+    $('btn-layer-up').addEventListener('click', () => { if (state.layerIndex > 0) { state.layerIndex--; render(); } });
+    $('btn-layer-down').addEventListener('click', () => { state.layerIndex++; render(); });
+    $('btn-empty-steal').addEventListener('click', () => openStudio('camera', 'object'));
+    $('btn-empty-seed').addEventListener('click', () => openStudio('bench', 'object'));
+    $('btn-open-camera').addEventListener('click', () => openStudio('camera', 'object'));
+    $('btn-test-bench').addEventListener('click', () => openStudio('bench', 'object'));
+    $('btn-upload-photo').addEventListener('click', () => $('file-input').click());
+    $('btn-studio-gallery').addEventListener('click', () => $('file-input').click());
+    $('file-input').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      const reader = new FileReader(); reader.onload = () => { if ($('studio-modal').classList.contains('hidden')) openStudio('bench', 'object'); loadDataUrlIntoStudio(reader.result, false); };
+      reader.readAsDataURL(file); e.target.value = '';
+    });
+    $('btn-studio-close').addEventListener('click', closeStudio);
+    document.querySelectorAll('.mode-tab').forEach((tab) => tab.addEventListener('click', () => setStudioMode(tab.dataset.mode)));
+    document.querySelectorAll('.bench-chip').forEach((chip) => chip.addEventListener('click', () => loadBenchScene(chip.dataset.scene)));
+    $('viewfinder-wrap').addEventListener('pointerdown', (e) => {
+      const rect = $('viewfinder-wrap').getBoundingClientRect();
+      state.tapNormX = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width));
+      state.tapNormY = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / rect.height));
+      updateReticlePosition(); if (state.studioMode === 'color') sampleColorAtReticle();
+    });
+    $('btn-snatch').addEventListener('click', () => runSnatch(false));
+    $('btn-keep-full').addEventListener('click', () => runSnatch(true));
+    $('btn-refine-full').addEventListener('click', () => runSnatch(true));
+    $('btn-refine-back').addEventListener('click', () => { $('studio-refine').classList.add('hidden'); $('studio-point').classList.remove('hidden'); });
+    $('btn-stash-confirm').addEventListener('click', confirmStashCutout);
+    document.querySelectorAll('.tool-chip[data-tool]').forEach((btn) => btn.addEventListener('click', () => { state.refineTool = btn.dataset.tool; document.querySelectorAll('.tool-chip[data-tool]').forEach((b) => b.classList.toggle('active', b === btn)); }));
+    const rc = $('refine-canvas');
+    const getRefineCoords = (e) => { const rect = rc.getBoundingClientRect(); return { x: ((e.clientX - rect.left) / rect.width) * rc.width, y: ((e.clientY - rect.top) / rect.height) * rc.height, nx: (e.clientX - rect.left) / rect.width, ny: (e.clientY - rect.top) / rect.height }; };
+    rc.addEventListener('pointerdown', (e) => {
+      const pt = getRefineCoords(e);
+      if (state.refineTool === 'tap') { const seg = MagpieCutter.segmentSubject(state.sourceImageData, pt.nx, pt.ny); state.workMask = seg.mask; $('refine-banner').textContent = seg.ok ? 'Ooh, shiny.' : 'Not shiny enough. Point at it?'; drawRefinePreview(); }
+      else { state.isBrushing = true; rc.setPointerCapture(e.pointerId); applyBrushAt(pt.x, pt.y, state.refineTool === 'add'); }
+    });
+    rc.addEventListener('pointermove', (e) => { if (!state.isBrushing) return; const pt = getRefineCoords(e); applyBrushAt(pt.x, pt.y, state.refineTool === 'add'); });
+    rc.addEventListener('pointerup', () => { state.isBrushing = false; });
+    document.querySelectorAll('.level-btn').forEach((btn) => btn.addEventListener('click', async () => {
+      const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find) return;
+      find.level = btn.dataset.level; find.updatedAt = Date.now(); await MagpieStore.saveFind(find);
+      document.querySelectorAll('.level-btn').forEach((b) => b.classList.toggle('active', b.dataset.level === find.level)); render();
+      if (find.level === 'mine') { haptic('mine'); showToast('Mine.'); }
+    }));
+    $('insp-note').addEventListener('change', async (e) => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find) return; find.note = e.target.value.trim(); if (find.kind === 'font') find.fontName = find.note; await MagpieStore.saveFind(find); render(); });
+    $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('bench', find.kind, find); });
+    $('btn-insp-share').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (find) shareSingleFind(find); });
+    $('btn-insp-delete').addEventListener('click', async () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find || !window.confirm('Throw it out of the nest?')) return; state.finds = state.finds.filter((f) => f.id !== find.id); await MagpieStore.deleteFind(find.id); closeInspector(); render(); });
+    $('btn-insp-close').addEventListener('click', closeInspector);
+    $('btn-toast-undo').addEventListener('click', async () => { if (!state.lastUndoFindId) return; const id = state.lastUndoFindId; state.finds = state.finds.filter((f) => f.id !== id); await MagpieStore.deleteFind(id); $('toast').classList.add('hidden'); state.lastUndoFindId = null; render(); });
+    $('btn-nests').addEventListener('click', openNestsModal);
+    $('btn-nests-close').addEventListener('click', () => $('nests-modal').classList.add('hidden'));
+    $('btn-create-nest').addEventListener('click', async () => { const name = $('new-nest-input').value.trim(); if (!name) return; const nest = { id: 'nest-' + Date.now(), name, createdAt: Date.now() }; await MagpieStore.saveNest(nest); state.nests.push(nest); state.activeNestId = nest.id; $('new-nest-input').value = ''; state.finds = await MagpieStore.getFindsByNest(state.activeNestId); $('nests-modal').classList.add('hidden'); render(); });
+    $('btn-settings').addEventListener('click', () => { $('toggle-reduce-motion').checked = state.reduceMotion; $('settings-modal').classList.remove('hidden'); });
+    $('btn-settings-close').addEventListener('click', () => $('settings-modal').classList.add('hidden'));
+    $('toggle-reduce-motion').addEventListener('change', async (e) => { state.reduceMotion = e.target.checked; document.body.classList.toggle('reduce-motion', state.reduceMotion); await MagpieStore.setSetting('reduceMotion', state.reduceMotion); });
+    $('btn-export-nest').addEventListener('click', async () => {
+      const json = JSON.stringify(await MagpieStore.exportAll()), filename = `magpie-nest-${new Date().toISOString().slice(0, 10)}.magpie.json`;
+      if (window.MagpieAndroid && typeof window.MagpieAndroid.exportNestFile === 'function') { window.MagpieAndroid.exportNestFile(json, filename); return; }
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' })), a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); showToast('Nest exported.');
+    });
+    $('btn-import-nest').addEventListener('click', () => $('import-input').click());
+    $('import-input').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      try { const res = await MagpieStore.importAll(JSON.parse(await file.text())); state.nests = await MagpieStore.ensureDefaultNest(); state.finds = await MagpieStore.getFindsByNest(state.activeNestId); $('settings-modal').classList.add('hidden'); render(); showToast(`Imported ${res.finds} shiny finds.`); }
+      catch (err) { showToast(err.message || 'Could not import backup.'); }
+      e.target.value = '';
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault(); const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (!file || !file.type.startsWith('image/')) return;
+      const reader = new FileReader(); reader.onload = () => { openStudio('bench', 'object'); loadDataUrlIntoStudio(reader.result, true); }; reader.readAsDataURL(file);
+    });
+  }
+  window.MagpieReceiveSharedImage = function (dataUrl) { if (!dataUrl) return; openStudio('bench', 'object'); loadDataUrlIntoStudio(dataUrl, true); };
+  async function init() {
+    bindEvents(); state.nests = await MagpieStore.ensureDefaultNest(); state.activeNestId = state.nests[0].id;
+    state.finds = await MagpieStore.getFindsByNest(state.activeNestId); state.maxZ = state.finds.reduce((m, f) => Math.max(m, f.zIndex || 10), 10);
+    const savedRM = await MagpieStore.getSetting('reduceMotion', null); if (savedRM !== null) state.reduceMotion = Boolean(savedRM);
+    document.body.classList.toggle('reduce-motion', state.reduceMotion); render();
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+  init();
+})();

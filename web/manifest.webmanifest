@@ -1,0 +1,17 @@
+{
+  "name": "Magpie: Ooh, Shiny",
+  "short_name": "Magpie",
+  "description": "Have shiny things. Look at them. Steal shiny objects, colors, stamps, and fonts into your private nest.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0D1526",
+  "theme_color": "#0D1526",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

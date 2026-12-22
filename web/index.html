@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0D1526" />
+  <meta name="description" content="Magpie: Ooh, Shiny. Have shiny things. Look at them." />
+  <title>Magpie — Ooh, Shiny.</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="top-bar">
+      <div class="brand-lockup">
+        <button id="btn-nests" class="nest-pill" type="button" aria-label="Switch or create nest">
+          <span class="glint-star" aria-hidden="true">✦</span>
+          <span id="nest-name" class="serif-title">Magpie</span>
+          <span id="nest-count" class="count-badge">0</span>
+        </button>
+      </div>
+      <div class="top-actions">
+        <button id="btn-glint-search" class="icon-btn glint-wheel-btn" type="button" aria-label="Search by glint" title="Search by glint">
+          <span class="rainbow-ring" aria-hidden="true"></span>
+        </button>
+        <button id="btn-grid-toggle" class="icon-btn" type="button" aria-label="Lay it all out (grid view)" title="Lay it all out">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+        </button>
+        <button id="btn-rummage" class="icon-btn" type="button" aria-label="Rummage the nest" title="Rummage (or shake)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>
+          </svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" type="button" aria-label="Nest settings and backup" title="Settings & Backup">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section id="glint-bar" class="glint-bar hidden" aria-label="Search by glint">
+      <div class="glint-input-row">
+        <input id="glint-text" type="text" placeholder="Search gold, teal, iridescent, #F4C430, or notes…" autocomplete="off" />
+        <button id="btn-glint-clear" class="pill-btn ghost hidden" type="button">Clear</button>
+      </div>
+      <div class="glint-presets">
+        <button class="glint-chip" data-query="gold" type="button"><span class="dot" style="background:linear-gradient(135deg,#fff4c2,#f4c430,#8c5e14)"></span>Gold</button>
+        <button class="glint-chip" data-query="silver" type="button"><span class="dot" style="background:linear-gradient(135deg,#fff,#b0bccb,#4d5866)"></span>Silver</button>
+        <button class="glint-chip" data-query="iridescent" type="button"><span class="dot" style="background:conic-gradient(#288e87,#38bdf8,#a78bfa,#288e87)"></span>Iridescent</button>
+        <button class="glint-chip" data-query="teal" type="button"><span class="dot" style="background:#288e87"></span>Teal</button>
+        <button class="glint-chip" data-query="crimson" type="button"><span class="dot" style="background:#b91c2e"></span>Crimson</button>
+        <label class="glint-chip picker-chip" title="Pick any color">
+          <span class="dot rainbow-dot"></span><span>Pick</span>
+          <input id="glint-color-picker" type="color" value="#F4C430" />
+        </label>
+      </div>
+      <div id="glint-status" class="glint-status hidden"></div>
+    </section>
+
+    <main class="stage" id="stage">
+      <div id="layer-bar" class="layer-bar hidden">
+        <button id="btn-layer-up" class="layer-btn" type="button" aria-label="Rise up a layer">↑ Surface</button>
+        <span id="layer-label" class="layer-label">Top Layer · 1 / 1</span>
+        <button id="btn-layer-down" class="layer-btn" type="button" aria-label="Dig deeper into nest">↓ Dig</button>
+      </div>
+
+      <div id="nest-canvas" class="nest-canvas" aria-label="Your Magpie nest">
+        <div id="empty-state" class="empty-state">
+          <div class="mascot-medallion">
+            <img src="icons/icon.svg" alt="Magpie holding a gleaming brass key" class="mascot-img" />
+          </div>
+          <h1 class="empty-quote serif-title">Nothing shiny. Tragic.</h1>
+          <p class="empty-sub">Point at something shiny, drop a photo, or raid the Shiny Test bench.</p>
+          <div class="empty-actions">
+            <button id="btn-empty-steal" class="btn-gold" type="button">Steal something shiny</button>
+            <button id="btn-empty-seed" class="btn-ghost" type="button">Try the Shiny Test bench</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="grid-view" class="grid-view hidden" role="list" aria-label="All finds laid out in a grid"></div>
+    </main>
+
+    <footer class="bottom-dock">
+      <button id="btn-upload-photo" class="dock-side-btn" type="button" aria-label="Pick from gallery">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>
+        </svg>
+        <span>Gallery</span>
+      </button>
+      <input id="file-input" type="file" accept="image/*" class="hidden" />
+
+      <button id="btn-open-camera" class="shutter-fab" type="button" aria-label="Open camera to steal something shiny">
+        <span class="shutter-ring"></span>
+        <span class="shutter-core">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#0D1526" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/>
+            <path d="M12 7l1.3 3.7L17 12l-3.7 1.3L12 17l-1.3-3.7L7 12l3.7-1.3Z" fill="#0D1526"/>
+          </svg>
+        </span>
+      </button>
+
+      <button id="btn-test-bench" class="dock-side-btn" type="button" aria-label="Open Shiny Test bench">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7Z"/>
+        </svg>
+        <span>Shiny Test</span>
+      </button>
+    </footer>
+
+    <div id="bird-overlay" class="bird-overlay hidden" aria-live="polite">
+      <div class="bird-flight" id="bird-flight">
+        <svg viewBox="0 0 180 120" width="160" height="106" class="swoop-bird-svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="swoopWing" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#1E3A5F"/><stop offset="55%" stop-color="#288E87"/><stop offset="100%" stop-color="#0E172A"/>
+            </linearGradient>
+          </defs>
+          <path d="M88 54 C62 18, 22 10, 8 28 C34 40, 56 54, 72 66 Z" fill="url(#swoopWing)"/>
+          <path d="M104 54 C132 18, 166 14, 174 34 C148 42, 128 54, 110 66 Z" fill="url(#swoopWing)"/>
+          <path d="M96 72 L152 108 L138 112 L84 78 Z" fill="#17384F"/>
+          <ellipse cx="88" cy="64" rx="28" ry="18" fill="#0C1220"/>
+          <path d="M72 68 C78 82, 102 82, 108 68 C98 66, 82 66, 72 68 Z" fill="#F5EFE2"/>
+          <circle cx="58" cy="54" r="14" fill="#0C1220"/>
+          <path d="M46 52 L28 58 L47 62 Z" fill="#334155"/>
+          <circle cx="55" cy="51" r="2.6" fill="#FFF7CC"/>
+          <path d="M26 54 L28 60 L34 62 L28 64 L26 70 L24 64 L18 62 L24 60 Z" fill="#F4C430"/>
+        </svg>
+      </div>
+      <div id="bird-speech" class="bird-speech serif-title">Ooh, shiny.</div>
+    </div>
+
+    <div id="studio-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Snatch studio">
+      <div class="studio-shell">
+        <div class="studio-header">
+          <button id="btn-studio-close" class="pill-btn ghost" type="button">Cancel</button>
+          <div class="mode-tabs" role="tablist">
+            <button class="mode-tab active" data-mode="object" type="button">Object</button>
+            <button class="mode-tab" data-mode="picture" type="button">Print</button>
+            <button class="mode-tab" data-mode="stamp" type="button">Stamp</button>
+            <button class="mode-tab" data-mode="color" type="button">Color</button>
+            <button class="mode-tab" data-mode="font" type="button">Font</button>
+          </div>
+        </div>
+        <div id="studio-point" class="studio-stage">
+          <div id="viewfinder-wrap" class="viewfinder-wrap">
+            <video id="camera-video" autoplay playsinline muted class="hidden"></video>
+            <canvas id="source-canvas" class="source-canvas"></canvas>
+            <div id="reticle" class="reticle" style="left:50%;top:50%">
+              <span class="corner tl"></span><span class="corner tr"></span>
+              <span class="corner bl"></span><span class="corner br"></span>
+            </div>
+            <div id="color-loupe" class="color-loupe hidden">
+              <span id="loupe-swatch" class="loupe-swatch"></span>
+              <div>
+                <div id="loupe-hex" class="mono">#F4C430</div>
+                <div id="loupe-name" class="loupe-name">Tarnished Brass</div>
+              </div>
+            </div>
+          </div>
+          <div id="bench-strip" class="bench-strip">
+            <span class="bench-label">Shiny Test:</span>
+            <button class="bench-chip" data-scene="brass-key" type="button">Brass Key</button>
+            <button class="bench-chip" data-scene="chrome-watch" type="button">Pocket Watch</button>
+            <button class="bench-chip" data-scene="sea-glass" type="button">Sea Glass</button>
+            <button class="bench-chip" data-scene="wax-seal" type="button">Wax Seal</button>
+            <button class="bench-chip" data-scene="foil-star" type="button">Foil Star</button>
+            <button class="bench-chip" data-scene="bodoni-type" type="button">Bodoni Font</button>
+          </div>
+          <div class="studio-footer">
+            <button id="btn-keep-full" class="pill-btn ghost" type="button">Keep full photo</button>
+            <button id="btn-snatch" class="btn-gold big" type="button">Snatch</button>
+            <button id="btn-studio-gallery" class="pill-btn ghost" type="button">Photo</button>
+          </div>
+        </div>
+        <div id="studio-refine" class="studio-stage hidden">
+          <div class="refine-wrap">
+            <canvas id="refine-canvas" class="source-canvas"></canvas>
+            <div id="refine-banner" class="refine-banner serif-title">Ooh, shiny.</div>
+          </div>
+          <div id="font-name-row" class="font-name-row hidden">
+            <input id="input-font-name" type="text" placeholder="Type the font name if you know it (e.g. Bodoni)…" />
+          </div>
+          <div class="refine-tools">
+            <button class="tool-chip active" data-tool="tap" type="button">Tap subject</button>
+            <button class="tool-chip" data-tool="add" type="button">+ Brush</button>
+            <button class="tool-chip" data-tool="erase" type="button">− Erase</button>
+            <button id="btn-refine-full" class="tool-chip" type="button">Keep full photo</button>
+          </div>
+          <div class="studio-footer">
+            <button id="btn-refine-back" class="pill-btn ghost" type="button">Retake</button>
+            <button id="btn-stash-confirm" class="btn-gold big" type="button">Drop in Nest</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="inspector-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Inspect find">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="inspector-preview-box">
+          <img id="insp-img" alt="Selected find" class="insp-img" />
+          <div id="insp-paint-chip" class="paint-chip-large hidden"></div>
+        </div>
+        <div class="inspector-meta">
+          <div class="level-row" role="group" aria-label="Shininess level">
+            <button class="level-btn" data-level="shiny" type="button">✦ Shiny</button>
+            <button class="level-btn" data-level="very_shiny" type="button">✦✦ Very shiny</button>
+            <button class="level-btn" data-level="mine" type="button">♛ Mine</button>
+          </div>
+          <div id="insp-palette" class="palette-strip" aria-label="Extracted OKLab colors"></div>
+          <label class="field-label">
+            <span>Note or font name</span>
+            <input id="insp-note" type="text" placeholder="Optional note (e.g. Bodoni, found at flea market)…" />
+          </label>
+          <div id="insp-date" class="insp-date"></div>
+          <div class="inspector-actions">
+            <button id="btn-insp-recut" class="pill-btn ghost" type="button">Re-cut</button>
+            <button id="btn-insp-share" class="pill-btn gold-outline" type="button" title="Share single sticker">Fine.</button>
+            <button id="btn-insp-delete" class="pill-btn danger" type="button">Throw out</button>
+            <button id="btn-insp-close" class="btn-gold" type="button">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="nests-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Nests">
+      <div class="sheet compact">
+        <div class="sheet-handle"></div>
+        <h2 class="serif-title sheet-title">Your Nests</h2>
+        <div id="nests-list" class="nests-list"></div>
+        <div class="new-nest-row">
+          <input id="new-nest-input" type="text" placeholder="New nest name…" maxlength="40" />
+          <button id="btn-create-nest" class="btn-gold" type="button">Add</button>
+        </div>
+        <button id="btn-nests-close" class="pill-btn ghost full" type="button">Close</button>
+      </div>
+    </div>
+
+    <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Settings and backup">
+      <div class="sheet compact">
+        <div class="sheet-handle"></div>
+        <div class="settings-brand">
+          <img src="icons/icon.svg" alt="Magpie icon" width="44" height="44" />
+          <div>
+            <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
+            <div class="muted-small">Ooh, Shiny · v0.1.0 · On-device only</div>
+          </div>
+        </div>
+        <p class="backup-notice">
+          Everything in your nest lives strictly on this device. No account, no cloud sync in v1 — if you lose this device without an export, the nest goes with it.
+        </p>
+        <label class="toggle-row">
+          <span>Less motion (gentle fade instead of swoop)</span>
+          <input id="toggle-reduce-motion" type="checkbox" />
+        </label>
+        <div class="settings-buttons">
+          <button id="btn-export-nest" class="btn-gold full" type="button">Export nest (.magpie.json)</button>
+          <button id="btn-import-nest" class="pill-btn ghost full" type="button">Import nest backup</button>
+          <input id="import-input" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+        <button id="btn-settings-close" class="pill-btn ghost full" type="button">Done</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite">
+      <span id="toast-text" class="serif-toast">Stashed.</span>
+      <button id="btn-toast-undo" class="toast-undo hidden" type="button">Undo</button>
+    </div>
+  </div>
+
+  <script src="oklab.js"></script>
+  <script src="cutter.js"></script>
+  <script src="storage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

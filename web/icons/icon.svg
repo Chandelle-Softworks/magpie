@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGrad" cx="38%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#1A2948"/>
+      <stop offset="60%" stop-color="#0E172A"/>
+      <stop offset="100%" stop-color="#080E1B"/>
+    </radialGradient>
+    <linearGradient id="wingSheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E3A5F"/>
+      <stop offset="48%" stop-color="#288E87"/>
+      <stop offset="100%" stop-color="#13253E"/>
+    </linearGradient>
+    <linearGradient id="tailSheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#172A45"/>
+      <stop offset="55%" stop-color="#237A7B"/>
+      <stop offset="100%" stop-color="#1C3F6E"/>
+    </linearGradient>
+    <linearGradient id="goldGlint" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF4B8"/>
+      <stop offset="45%" stop-color="#F4C430"/>
+      <stop offset="100%" stop-color="#C8931E"/>
+    </linearGradient>
+    <radialGradient id="glintHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F4C430" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#F4C430" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#F4C430" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="512" height="512" rx="112" ry="112"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect width="512" height="512" fill="url(#bgGrad)"/>
+    <rect x="22" y="22" width="468" height="468" rx="92" fill="none" stroke="#F4C430" stroke-opacity="0.14" stroke-width="2"/>
+    <circle cx="122" cy="184" r="68" fill="url(#glintHalo)"/>
+    <path d="M126 376 C192 362, 266 346, 356 320" stroke="#3B4963" stroke-width="11" stroke-linecap="round" fill="none"/>
+    <path d="M236 312 L222 356 M222 356 L207 360 M222 356 L226 367 M222 356 L236 358" stroke="#1E293B" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M268 304 L260 347 M260 347 L246 351 M260 347 L264 358 M260 347 L274 349" stroke="#1E293B" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M312 288 L434 428 C441 436, 434 448, 422 442 L286 316 Z" fill="url(#tailSheen)"/>
+    <path d="M174 146 C184 114, 224 106, 250 124 C270 138, 276 164, 286 184 C308 198, 342 224, 356 266 C362 284, 350 304, 326 314 C294 328, 240 328, 212 304 C186 282, 180 242, 184 206 C176 192, 168 168, 174 146 Z" fill="#0C1220"/>
+    <path d="M196 226 C194 268, 214 304, 254 314 C284 322, 314 312, 326 296 C298 284, 266 258, 240 226 C224 220, 206 220, 196 226 Z" fill="#F5EFE2"/>
+    <path d="M236 188 C272 192, 316 218, 358 270 C366 280, 358 294, 342 292 C302 288, 262 262, 232 220 C226 210, 228 194, 236 188 Z" fill="url(#wingSheen)"/>
+    <path d="M238 184 C268 184, 304 204, 328 232 C302 232, 266 218, 236 200 Z" fill="#F5EFE2"/>
+    <path d="M178 148 L128 164 L176 172 Z" fill="#1C2536"/>
+    <path d="M178 148 L131 163 L176 161 Z" fill="#334155"/>
+    <circle cx="204" cy="148" r="10.5" fill="#060911"/>
+    <circle cx="201" cy="145" r="3.4" fill="#FFF8DC"/>
+    <g transform="translate(124, 166)">
+      <circle cx="0" cy="14" r="11" fill="none" stroke="url(#goldGlint)" stroke-width="5.5"/>
+      <path d="M0 25 L0 64 M0 49 L11 49 M0 59 L9 59" stroke="url(#goldGlint)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M-12 2 L-8 10 L0 14 L-8 18 L-12 26 L-16 18 L-24 14 L-16 10 Z" fill="#FFF7CC"/>
+    </g>
+    <path d="M394 114 L398 124 L408 128 L398 132 L394 142 L390 132 L380 128 L390 124 Z" fill="#F4C430" opacity="0.85"/>
+  </g>
+</svg>
