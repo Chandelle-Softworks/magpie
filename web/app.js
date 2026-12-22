@@ -1,4 +1,4 @@
-// Magpie v0.2 — Have shiny things. Look at them.
+// Magpie v0.3 — True-Color Snatch, Live Preview, Interactive Swatches & Magpie Discard
 (function () {
   'use strict';
 
@@ -13,6 +13,12 @@
     'No regrets.'
   ];
 
+  const DISCARD_QUIPS = [
+    'Out it goes.',
+    'Not shiny enough.',
+    'Over the rim.'
+  ];
+
   const state = {
     nests: [],
     activeNestId: 'nest-main',
@@ -22,7 +28,7 @@
     glintQuery: '',
     glintRgb: null,
     reduceMotion: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-    lastUndoFindId: null,
+    lastUndoAction: null,
     toastTimer: null,
     maxZ: 10,
     justStashedId: null,
@@ -39,9 +45,13 @@
     isBrushing: false,
     tapNormX: 0.5,
     tapNormY: 0.5,
+    hasUserTap: false,
+    previewTimer: null,
+    lastPreviewOk: false,
     pickedColor: { r: 244, g: 196, b: 48, hex: '#F4C430', name: 'Tarnished Brass' },
     recuttingFindId: null,
-    inspectingFindId: null
+    inspectingFindId: null,
+    selectedSwatch: null
   };
 
   function haptic(kind) {
@@ -54,10 +64,10 @@
     } catch (_) {}
   }
 
-  function showToast(text, undoFindId = null) {
+  function showToast(text, undoAction = null) {
     $('toast-text').textContent = text;
-    state.lastUndoFindId = undoFindId;
-    $('btn-toast-undo').classList.toggle('hidden', !undoFindId);
+    state.lastUndoAction = undoAction;
+    $('btn-toast-undo').classList.toggle('hidden', !undoAction);
     const t = $('toast');
     t.classList.remove('hidden');
     t.style.animation = 'none';
@@ -66,17 +76,18 @@
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => {
       t.classList.add('hidden');
-      state.lastUndoFindId = null;
-    }, undoFindId ? 4800 : 2600);
+      state.lastUndoAction = null;
+    }, undoAction ? 5200 : 2600);
   }
 
-  // Naturalist Swooping Magpie flight with optional carried loot preview
-  function showBirdMoment(line, durationMs = 920, carriedPayload = null) {
+  function showBirdMoment(line, durationMs = 920, carriedPayload = null, variant = 'stash') {
     return new Promise((resolve) => {
       $('bird-speech').textContent = line;
       const overlay = $('bird-overlay');
       const carrier = $('bird-carrier');
       const loot = $('carried-loot');
+
+      carrier.classList.toggle('discard-flight', variant === 'discard');
 
       if (carriedPayload) {
         loot.classList.remove('hidden');
@@ -95,18 +106,20 @@
       overlay.classList.remove('hidden');
       if (!state.reduceMotion) {
         carrier.style.animation = 'none';
+        loot.style.animation = 'none';
         void carrier.offsetWidth;
         carrier.style.animation = '';
+        loot.style.animation = '';
       }
       setTimeout(() => {
         overlay.classList.add('hidden');
+        carrier.classList.remove('discard-flight');
         loot.classList.add('hidden');
         resolve();
       }, state.reduceMotion ? Math.min(420, durationMs) : durationMs);
     });
   }
 
-  // Golden glint ripple & sparkle burst at the find's landing coordinates
   function spawnLandingGlint(px, py) {
     if (state.reduceMotion) return;
     const canvas = $('nest-canvas');
@@ -242,7 +255,6 @@
     }
   }
 
-  // Persistent DOM reconciliation: no jumping or flickering!
   function renderNestCanvas(items, hasSearch, scores) {
     const canvas = $('nest-canvas');
     const existingMap = new Map();
@@ -417,7 +429,6 @@
     }
   }
 
-  // ---- Smooth Animated Rummage ----
   function rummageNest() {
     if (state.finds.length === 0) {
       showToast('Nothing shiny. Tragic.');
@@ -461,15 +472,122 @@
     }
   });
 
+  // ---- Live Capture Preview Loop ----
+  function stopLivePreviewLoop() {
+    if (state.previewTimer) {
+      clearInterval(state.previewTimer);
+      state.previewTimer = null;
+    }
+  }
+
+  function clearLivePreview() {
+    const pc = $('preview-canvas');
+    if (pc && pc.width && pc.height) {
+      pc.getContext('2d').clearRect(0, 0, pc.width, pc.height);
+    }
+  }
+
+  function updateTargetHud(status, isShiny) {
+    const pill = $('target-pill');
+    const resetBtn = $('btn-reset-target');
+    const reticle = $('reticle');
+    const hideHud = state.studioMode === 'color' || state.studioMode === 'picture';
+
+    $('target-hud').classList.toggle('hidden', hideHud);
+    if (hideHud) {
+      reticle.classList.remove('general');
+      return;
+    }
+
+    resetBtn.classList.toggle('hidden', !state.hasUserTap);
+    pill.classList.remove('general', 'idle');
+    reticle.classList.remove('general');
+
+    if (status === 'locked') {
+      if (state.hasUserTap) {
+        pill.textContent = isShiny ? '✦ Tapped shiny' : '◎ Target locked';
+        if (!isShiny) { pill.classList.add('general'); reticle.classList.add('general'); }
+      } else if (isShiny) {
+        pill.textContent = '✦ Shiny lock';
+      } else {
+        pill.textContent = '◎ Object lock';
+        pill.classList.add('general');
+        reticle.classList.add('general');
+      }
+    } else {
+      pill.textContent = 'Tap any object';
+      pill.classList.add('idle');
+    }
+  }
+
+  function refreshLivePreview() {
+    if ($('studio-modal').classList.contains('hidden') || !$('studio-refine').classList.contains('hidden')) return;
+
+    if (state.studioMode === 'color' || state.studioMode === 'picture') {
+      clearLivePreview();
+      updateTargetHud('idle', false);
+      return;
+    }
+
+    const mediaEl = state.isLiveCamera ? $('camera-video') : state.sourceCanvas;
+    if (!mediaEl) return;
+    if (state.isLiveCamera && (!mediaEl.videoWidth || !mediaEl.videoHeight)) return;
+
+    const seg = MagpieCutter.segmentPreview(
+      mediaEl,
+      state.hasUserTap ? state.tapNormX : null,
+      state.hasUserTap ? state.tapNormY : null
+    );
+
+    const pc = $('preview-canvas');
+    const pw = seg.w || 156;
+    const ph = seg.h || 156;
+    if (pc.width !== pw || pc.height !== ph) {
+      pc.width = pw;
+      pc.height = ph;
+    }
+    const pctx = pc.getContext('2d');
+
+    if (seg.ok && seg.mask) {
+      state.lastPreviewOk = true;
+      const outlineColor = seg.isShiny ? [244, 196, 48] : [245, 239, 226];
+      MagpieCutter.drawMaskContourOverlay(pctx, seg.mask, seg.w, seg.h, pw, ph, {
+        dimAlpha: 0.34,
+        outlineColor,
+        outlineAlpha: 245,
+        thickness: 2
+      });
+      if (!state.hasUserTap) {
+        state.tapNormX = seg.cx;
+        state.tapNormY = seg.cy;
+        updateReticlePosition(false);
+      }
+      updateTargetHud('locked', seg.isShiny);
+    } else {
+      state.lastPreviewOk = false;
+      pctx.clearRect(0, 0, pw, ph);
+      updateTargetHud('idle', false);
+    }
+  }
+
+  function startLivePreviewLoop() {
+    stopLivePreviewLoop();
+    refreshLivePreview();
+    if (state.isLiveCamera) {
+      state.previewTimer = setInterval(refreshLivePreview, 240);
+    }
+  }
+
   // ---- Studio (Point -> Snatch -> Refine -> Stash) ----
   function openStudio(initialSource = 'camera', mode = 'object', recutFind = null) {
     state.recuttingFindId = recutFind ? recutFind.id : null;
+    state.hasUserTap = false;
+    state.tapNormX = 0.5;
+    state.tapNormY = 0.5;
     setStudioMode(recutFind ? recutFind.kind : mode);
     $('studio-modal').classList.remove('hidden');
     $('studio-point').classList.remove('hidden');
     $('studio-refine').classList.add('hidden');
-    state.tapNormX = 0.5;
-    state.tapNormY = 0.5;
     updateReticlePosition(false);
 
     if (recutFind && recutFind.originalDataUrl) {
@@ -485,6 +603,7 @@
   }
 
   function closeStudio() {
+    stopLivePreviewLoop();
     stopCamera();
     $('studio-modal').classList.add('hidden');
     state.recuttingFindId = null;
@@ -496,6 +615,7 @@
     $('color-loupe').classList.toggle('hidden', mode !== 'color');
     $('btn-snatch').textContent = mode === 'color' ? 'Save Paint Chip' : mode === 'picture' ? 'Stash Print' : 'Snatch';
     if (mode === 'color') sampleColorAtReticle();
+    refreshLivePreview();
   }
 
   async function startCameraOrFallback() {
@@ -513,6 +633,7 @@
         vid.classList.remove('hidden');
         $('source-canvas').classList.add('hidden');
         await vid.play();
+        startLivePreviewLoop();
         return;
       } catch (_) {}
     }
@@ -520,6 +641,7 @@
   }
 
   function stopCamera() {
+    stopLivePreviewLoop();
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach((t) => t.stop());
       state.cameraStream = null;
@@ -531,6 +653,7 @@
 
   function loadBenchScene(sceneId) {
     stopCamera();
+    state.hasUserTap = false;
     document.querySelectorAll('.bench-chip').forEach((c) => c.classList.toggle('active', c.dataset.scene === sceneId));
     setStudioSourceCanvas(MagpieCutter.createShinyTestScene(sceneId));
     if (sceneId === 'bodoni-type') { setStudioMode('font'); $('input-font-name').value = 'Bodoni'; }
@@ -540,6 +663,7 @@
 
   function setStudioSourceCanvas(canvas) {
     const fitted = MagpieCutter.fitCanvas(canvas, 520);
+    if (!fitted) return;
     state.sourceCanvas = fitted.canvas;
     state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
     const view = $('source-canvas');
@@ -548,13 +672,21 @@
     view.height = fitted.h;
     view.getContext('2d').drawImage(fitted.canvas, 0, 0);
     view.classList.remove('hidden');
-    requestAnimationFrame(() => { view.style.opacity = '1'; });
+    requestAnimationFrame(() => {
+      view.style.opacity = '1';
+      refreshLivePreview();
+    });
     if (state.studioMode === 'color') sampleColorAtReticle();
   }
 
   function loadDataUrlIntoStudio(dataUrl, autoSnatch = false) {
     const img = new Image();
-    img.onload = () => { stopCamera(); setStudioSourceCanvas(img); if (autoSnatch) runSnatch(); };
+    img.onload = () => {
+      stopCamera();
+      state.hasUserTap = false;
+      setStudioSourceCanvas(img);
+      if (autoSnatch) runSnatch();
+    };
     img.src = dataUrl;
   }
 
@@ -572,8 +704,10 @@
   function captureCurrentFrameToCanvas() {
     if (state.isLiveCamera) {
       const fitted = MagpieCutter.fitCanvas($('camera-video'), 520);
-      state.sourceCanvas = fitted.canvas;
-      state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
+      if (fitted) {
+        state.sourceCanvas = fitted.canvas;
+        state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
+      }
     }
     return state.sourceCanvas;
   }
@@ -607,7 +741,7 @@
         stickerDataUrl: '', originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
       closeStudio();
-      await showBirdMoment('Ooh, shiny.', 840, payload);
+      await showBirdMoment('Ooh, shiny.', 840, payload, 'stash');
       await stashFind(payload);
       return;
     }
@@ -620,24 +754,29 @@
         stickerDataUrl: printUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
       closeStudio();
-      await showBirdMoment('Ooh, shiny.', 840, payload);
+      await showBirdMoment('Ooh, shiny.', 840, payload, 'stash');
       await stashFind(payload);
       return;
     }
 
-    const seg = MagpieCutter.segmentSubject(state.sourceImageData, null, null);
+    const seg = MagpieCutter.segmentSubject(
+      state.sourceImageData,
+      state.hasUserTap ? state.tapNormX : null,
+      state.hasUserTap ? state.tapNormY : null
+    );
     state.workMask = seg.mask;
     if (!seg.ok) {
-      await showBirdMoment('Not shiny enough. Point at it?', 1020);
-      openRefineStep('Not shiny enough. Point at it?');
+      await showBirdMoment('Point right at it?', 880);
+      openRefineStep('Tap the object you want.');
       return;
     }
 
-    await showBirdMoment('Ooh, shiny.', 780);
-    openRefineStep('Ooh, shiny.');
+    await showBirdMoment(seg.isShiny ? 'Ooh, shiny.' : 'Got it.', 720);
+    openRefineStep(seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.');
   }
 
   function openRefineStep(bannerText) {
+    stopLivePreviewLoop();
     $('studio-point').classList.add('hidden');
     $('studio-refine').classList.remove('hidden');
     $('refine-banner').textContent = bannerText;
@@ -649,11 +788,27 @@
     const rc = $('refine-canvas'), w = state.sourceImageData.width, h = state.sourceImageData.height;
     rc.width = w; rc.height = h;
     const ctx = rc.getContext('2d');
-    ctx.save(); ctx.filter = 'blur(5px) brightness(0.42)'; ctx.drawImage(state.sourceCanvas, 0, 0); ctx.restore();
+
+    ctx.save();
+    ctx.filter = 'blur(4px) brightness(0.42)';
+    ctx.drawImage(state.sourceCanvas, 0, 0);
+    ctx.restore();
+
+    if (state.workMask) {
+      MagpieCutter.drawMaskContourOverlay(ctx, state.workMask, w, h, w, h, {
+        dimAlpha: 0,
+        outlineColor: [245, 239, 226],
+        outlineAlpha: 235,
+        thickness: 2
+      });
+    }
+
     const fg = new ImageData(new Uint8ClampedArray(state.sourceImageData.data), w, h);
     for (let i = 0; i < w * h; i++) if (!state.workMask || state.workMask[i] < 128) fg.data[i * 4 + 3] = 0;
-    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h; tmp.getContext('2d').putImageData(fg, 0, 0);
-    ctx.save(); ctx.shadowColor = '#F4C430'; ctx.shadowBlur = 14; ctx.drawImage(tmp, 0, 0); ctx.restore();
+    const tmp = document.createElement('canvas');
+    tmp.width = w; tmp.height = h;
+    tmp.getContext('2d').putImageData(fg, 0, 0);
+    ctx.drawImage(tmp, 0, 0);
   }
 
   function applyBrushAt(canvasX, canvasY, isAdd) {
@@ -674,7 +829,7 @@
     if (!state.workMask || !state.sourceImageData) return;
     let count = 0;
     for (let i = 0; i < state.workMask.length; i++) if (state.workMask[i] >= 128) count++;
-    if (count < 40) { $('refine-banner').textContent = 'Not shiny enough. Point at it?'; return; }
+    if (count < 40) { $('refine-banner').textContent = 'Tap the object you want.'; return; }
 
     const fontName = state.studioMode === 'font' ? $('input-font-name').value.trim() : '';
     const stickerDataUrl = MagpieCutter.renderStickerDataUrl(state.sourceImageData, state.workMask, state.studioMode, fontName);
@@ -685,7 +840,7 @@
       palette, stickerDataUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
     };
     closeStudio();
-    await showBirdMoment('Ooh, shiny.', 820, payload);
+    await showBirdMoment('Ooh, shiny.', 820, payload, 'stash');
     await stashFind(payload);
   }
 
@@ -731,14 +886,57 @@
     state.layerIndex = 0;
     state.justStashedId = find.id;
     render();
-    showToast('Stashed.', find.id);
+    showToast('Stashed.', { type: 'stash', findId: find.id });
   }
 
-  // ---- Inspector ----
+  async function discardFindWithAnimation(find) {
+    closeInspector();
+    haptic('rummage');
+
+    const itemEl = $('nest-canvas').querySelector(`.nest-item[data-id="${find.id}"]`);
+    if (itemEl && !state.reduceMotion) {
+      itemEl.classList.add('discarding');
+    }
+
+    const quip = DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)];
+    await showBirdMoment(quip, 940, find, 'discard');
+
+    const snapshot = { ...find };
+    state.finds = state.finds.filter((f) => f.id !== find.id);
+    await MagpieStore.deleteFind(find.id);
+    render();
+    showToast('Tossed out.', { type: 'discard', find: snapshot });
+  }
+
+  function selectInspectorSwatch(sw, btnEl) {
+    const alreadySelected = state.selectedSwatch && state.selectedSwatch.hex === sw.hex && btnEl.classList.contains('selected');
+    document.querySelectorAll('#insp-palette .palette-dot').forEach((b) => b.classList.remove('selected'));
+
+    if (alreadySelected) {
+      state.selectedSwatch = null;
+      $('swatch-detail').classList.add('hidden');
+      return;
+    }
+
+    state.selectedSwatch = sw;
+    btnEl.classList.add('selected');
+    const rgb = (sw.r != null) ? { r: sw.r, g: sw.g, b: sw.b } : MagpieColor.hexToRgb(sw.hex);
+    const poeticName = MagpieColor.nameColorPoetically(rgb.r, rgb.g, rgb.b);
+    const pct = sw.weight ? ` · ${Math.round(sw.weight * 100)}%` : '';
+
+    $('swatch-detail-chip').style.background = sw.hex;
+    $('swatch-detail-name').textContent = poeticName;
+    $('swatch-detail-hex').textContent = `${sw.hex.toUpperCase()}${pct}`;
+    $('swatch-detail').classList.remove('hidden');
+  }
+
   function openInspector(id) {
     const find = state.finds.find((f) => f.id === id);
     if (!find) return;
     state.inspectingFindId = id;
+    state.selectedSwatch = null;
+    $('swatch-detail').classList.add('hidden');
+
     if (find.kind === 'color') {
       $('insp-img').classList.add('hidden');
       const chip = $('insp-paint-chip');
@@ -750,18 +948,35 @@
       $('insp-img').src = find.stickerDataUrl;
     }
     document.querySelectorAll('.level-btn').forEach((b) => b.classList.toggle('active', b.dataset.level === find.level));
-    const pal = $('insp-palette'); pal.innerHTML = '';
-    (find.palette || []).forEach((sw) => {
-      const d = document.createElement('div'); d.className = 'palette-dot'; d.style.background = sw.hex;
-      d.title = `${sw.hex} (${Math.round((sw.weight || 0) * 100)}%)`; pal.appendChild(d);
+
+    const pal = $('insp-palette');
+    pal.innerHTML = '';
+    const swatches = find.palette || [];
+    swatches.forEach((sw) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'palette-dot';
+      btn.style.background = sw.hex;
+      btn.setAttribute('aria-label', `Color swatch ${sw.hex}`);
+      btn.title = `${sw.hex} (${Math.round((sw.weight || 0) * 100)}%)`;
+      btn.addEventListener('click', () => {
+        haptic('tap');
+        selectInspectorSwatch(sw, btn);
+      });
+      pal.appendChild(btn);
     });
+
     $('insp-note').value = find.note || find.fontName || '';
     $('insp-date').textContent = 'Stashed ' + new Date(find.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
     $('btn-insp-recut').classList.toggle('hidden', !find.originalDataUrl || find.kind === 'color');
     $('inspector-modal').classList.remove('hidden');
   }
 
-  function closeInspector() { $('inspector-modal').classList.add('hidden'); state.inspectingFindId = null; }
+  function closeInspector() {
+    $('inspector-modal').classList.add('hidden');
+    state.inspectingFindId = null;
+    state.selectedSwatch = null;
+  }
 
   async function shareSingleFind(find) {
     let dataUrl = find.stickerDataUrl;
@@ -795,6 +1010,21 @@
       list.appendChild(row);
     }
     $('nests-modal').classList.remove('hidden');
+  }
+
+  function copyTextQuietly(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+    }
   }
 
   function bindEvents() {
@@ -853,18 +1083,33 @@
     document.querySelectorAll('.mode-tab').forEach((tab) => tab.addEventListener('click', () => setStudioMode(tab.dataset.mode)));
     document.querySelectorAll('.bench-chip').forEach((chip) => chip.addEventListener('click', () => loadBenchScene(chip.dataset.scene)));
 
-    $('viewfinder-wrap').addEventListener('pointerdown', (e) => {
-      const rect = $('viewfinder-wrap').getBoundingClientRect();
-      state.tapNormX = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width));
-      state.tapNormY = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / rect.height));
+    $('media-stage').addEventListener('pointerdown', (e) => {
+      const rect = $('media-stage').getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      state.tapNormX = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
+      state.tapNormY = Math.max(0.02, Math.min(0.98, (e.clientY - rect.top) / rect.height));
+      state.hasUserTap = true;
+      haptic('tap');
       updateReticlePosition(true);
       if (state.studioMode === 'color') sampleColorAtReticle();
+      else refreshLivePreview();
+    });
+
+    $('btn-reset-target').addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.hasUserTap = false;
+      haptic('tap');
+      refreshLivePreview();
     });
 
     $('btn-snatch').addEventListener('click', () => runSnatch(false));
     $('btn-keep-full').addEventListener('click', () => runSnatch(true));
     $('btn-refine-full').addEventListener('click', () => runSnatch(true));
-    $('btn-refine-back').addEventListener('click', () => { $('studio-refine').classList.add('hidden'); $('studio-point').classList.remove('hidden'); });
+    $('btn-refine-back').addEventListener('click', () => {
+      $('studio-refine').classList.add('hidden');
+      $('studio-point').classList.remove('hidden');
+      startLivePreviewLoop();
+    });
     $('btn-stash-confirm').addEventListener('click', confirmStashCutout);
 
     document.querySelectorAll('.tool-chip[data-tool]').forEach((btn) => btn.addEventListener('click', () => {
@@ -882,7 +1127,7 @@
       if (state.refineTool === 'tap') {
         const seg = MagpieCutter.segmentSubject(state.sourceImageData, pt.nx, pt.ny);
         state.workMask = seg.mask;
-        $('refine-banner').textContent = seg.ok ? 'Ooh, shiny.' : 'Not shiny enough. Point at it?';
+        $('refine-banner').textContent = seg.ok ? (seg.isShiny ? 'Ooh, shiny.' : 'Clean snatch.') : 'Tap the object you want.';
         drawRefinePreview();
       } else {
         state.isBrushing = true; rc.setPointerCapture(e.pointerId); applyBrushAt(pt.x, pt.y, state.refineTool === 'add');
@@ -898,6 +1143,29 @@
       render();
       if (find.level === 'mine') { haptic('mine'); showToast('Mine.'); }
     }));
+
+    $('btn-swatch-find').addEventListener('click', () => {
+      const sw = state.selectedSwatch;
+      if (!sw) return;
+      const hex = sw.hex.toUpperCase();
+      state.glintRgb = (sw.r != null) ? { r: sw.r, g: sw.g, b: sw.b } : MagpieColor.hexToRgb(hex);
+      state.glintQuery = hex;
+      $('glint-text').value = hex;
+      $('btn-glint-clear').classList.remove('hidden');
+      $('glint-bar').classList.remove('hidden');
+      $('btn-glint-search').classList.add('active');
+      closeInspector();
+      render();
+    });
+
+    $('btn-swatch-copy').addEventListener('click', () => {
+      const sw = state.selectedSwatch;
+      if (!sw) return;
+      const hex = sw.hex.toUpperCase();
+      copyTextQuietly(hex);
+      showToast(`Copied ${hex}.`);
+    });
+
     $('insp-note').addEventListener('change', async (e) => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId); if (!find) return;
       find.note = e.target.value.trim(); if (find.kind === 'font') find.fontName = find.note;
@@ -905,19 +1173,29 @@
     });
     $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('bench', find.kind, find); });
     $('btn-insp-share').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (find) shareSingleFind(find); });
-    $('btn-insp-delete').addEventListener('click', async () => {
+    $('btn-insp-delete').addEventListener('click', () => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId);
-      if (!find || !window.confirm('Throw it out of the nest?')) return;
-      state.finds = state.finds.filter((f) => f.id !== find.id);
-      await MagpieStore.deleteFind(find.id); closeInspector(); render();
+      if (find) discardFindWithAnimation(find);
     });
     $('btn-insp-close').addEventListener('click', closeInspector);
 
     $('btn-toast-undo').addEventListener('click', async () => {
-      if (!state.lastUndoFindId) return;
-      const id = state.lastUndoFindId;
-      state.finds = state.finds.filter((f) => f.id !== id);
-      await MagpieStore.deleteFind(id); $('toast').classList.add('hidden'); state.lastUndoFindId = null; render();
+      const act = state.lastUndoAction;
+      if (!act) return;
+      state.lastUndoAction = null;
+      $('toast').classList.add('hidden');
+      if (act.type === 'stash') {
+        state.finds = state.finds.filter((f) => f.id !== act.findId);
+        await MagpieStore.deleteFind(act.findId);
+        render();
+      } else if (act.type === 'discard' && act.find) {
+        const restored = { ...act.find, updatedAt: Date.now() };
+        state.finds.push(restored);
+        await MagpieStore.saveFind(restored);
+        state.justStashedId = restored.id;
+        render();
+        showToast('Brought it back.');
+      }
     });
 
     $('btn-nests').addEventListener('click', openNestsModal);

@@ -117,8 +117,10 @@
               </linearGradient>
             </defs>
 
+            <!-- Soft recessed nest hollow -->
             <ellipse cx="500" cy="590" rx="410" ry="460" fill="url(#nestHollow)"/>
 
+            <!-- Back-layer woven nest ring twigs -->
             <g fill="none" stroke-linecap="round" opacity="0.62">
               <path d="M-40 240 C160 110, 460 72, 740 120 C880 144, 980 210, 1060 280" stroke="url(#branchDark)" stroke-width="18"/>
               <path d="M-60 350 C60 210, 260 115, 520 110 C780 105, 920 185, 1050 360" stroke="url(#branchMid)" stroke-width="11"/>
@@ -130,6 +132,7 @@
               <path d="M882 100 C976 340, 982 700, 878 1070" stroke="url(#branchMid)" stroke-width="9"/>
             </g>
 
+            <!-- Mid-layer interlaced branches with moonlit bark highlights & moss -->
             <g fill="none" stroke-linecap="round" opacity="0.78">
               <path d="M-30 1020 C165 980, 340 1095, 580 1082 C760 1072, 910 1015, 1040 960" stroke="url(#branchLit)" stroke-width="8"/>
               <path d="M40 1075 C250 1040, 440 1125, 680 1060 C820 1022, 940 1048, 1030 1010" stroke="url(#branchMid)" stroke-width="6"/>
@@ -141,6 +144,7 @@
               <path d="M1010 760 C958 825, 916 895, 934 975" stroke="#5E4B3B" stroke-width="4"/>
             </g>
 
+            <!-- Lichen & moss tufts along branches -->
             <g opacity="0.58">
               <ellipse cx="168" cy="144" rx="18" ry="5" transform="rotate(-14 168 144)" fill="#587347"/>
               <ellipse cx="786" cy="136" rx="22" ry="5.5" transform="rotate(11 786 136)" fill="#4F6B43"/>
@@ -148,6 +152,7 @@
               <ellipse cx="764" cy="1062" rx="20" ry="5" transform="rotate(-12 764 1062)" fill="#537044"/>
             </g>
 
+            <!-- Tucked Iridescent Magpie & Cream Down Feathers -->
             <g class="nest-feathers">
               <g transform="translate(112, 184) rotate(28)" opacity="0.88">
                 <path d="M0 0 C22 -14, 72 -12, 108 4 C72 16, 22 14, 0 0 Z" fill="url(#featherTeal)"/>
@@ -177,6 +182,7 @@
               </g>
             </g>
 
+            <!-- Subtle ambient glint motes -->
             <g fill="#F4C430" opacity="0.45">
               <circle cx="196" cy="238" r="2.2"/>
               <circle cx="826" cy="284" r="1.8"/>
@@ -205,7 +211,7 @@
         </div>
       </div>
 
-      <!-- Plain Accessible Grid View -->
+      <!-- Plain Accessible Grid View ("Lay it all out") -->
       <div id="grid-view" class="grid-view hidden" role="list" aria-label="All finds laid out in a grid"></div>
     </main>
 
@@ -237,7 +243,7 @@
       </button>
     </footer>
 
-    <!-- Swooping Naturalist Magpie Flight Layer -->
+    <!-- Swooping Naturalist Magpie Flight Layer (Snatch, Drop & Discard Choreography) -->
     <div id="bird-overlay" class="bird-overlay hidden" aria-live="polite">
       <div class="bird-carrier" id="bird-carrier">
         <img src="icons/magpie-swoop.svg" alt="" class="swoop-bird-img" />
@@ -262,12 +268,21 @@
 
         <div id="studio-point" class="studio-stage">
           <div id="viewfinder-wrap" class="viewfinder-wrap">
-            <video id="camera-video" autoplay playsinline muted class="hidden"></video>
-            <canvas id="source-canvas" class="source-canvas"></canvas>
-            <div id="reticle" class="reticle" style="left:50%;top:50%">
-              <span class="corner tl"></span><span class="corner tr"></span>
-              <span class="corner bl"></span><span class="corner br"></span>
+            <div id="media-stage" class="media-stage">
+              <video id="camera-video" autoplay playsinline muted class="hidden"></video>
+              <canvas id="source-canvas" class="source-canvas"></canvas>
+              <canvas id="preview-canvas" class="preview-canvas" aria-hidden="true"></canvas>
+              <div id="reticle" class="reticle" style="left:50%;top:50%">
+                <span class="corner tl"></span><span class="corner tr"></span>
+                <span class="corner bl"></span><span class="corner br"></span>
+              </div>
             </div>
+
+            <div id="target-hud" class="target-hud">
+              <span id="target-pill" class="target-pill">✦ Shiny lock</span>
+              <button id="btn-reset-target" class="target-reset-btn hidden" type="button">Auto</button>
+            </div>
+
             <div id="color-loupe" class="color-loupe hidden">
               <span id="loupe-swatch" class="loupe-swatch"></span>
               <div>
@@ -281,6 +296,7 @@
             <span class="bench-label">Shiny Test:</span>
             <button class="bench-chip" data-scene="brass-key" type="button">Brass Key</button>
             <button class="bench-chip" data-scene="chrome-watch" type="button">Pocket Watch</button>
+            <button class="bench-chip" data-scene="black-button" type="button">Black Button</button>
             <button class="bench-chip" data-scene="sea-glass" type="button">Sea Glass</button>
             <button class="bench-chip" data-scene="wax-seal" type="button">Wax Seal</button>
             <button class="bench-chip" data-scene="foil-star" type="button">Foil Star</button>
@@ -335,7 +351,22 @@
             <button class="level-btn" data-level="mine" type="button">♛ Mine</button>
           </div>
 
-          <div id="insp-palette" class="palette-strip" aria-label="Extracted OKLab colors"></div>
+          <div class="palette-section">
+            <div class="palette-header">
+              <span>Extracted glint</span>
+              <span class="palette-hint">Tap a swatch</span>
+            </div>
+            <div id="insp-palette" class="palette-strip" role="group" aria-label="Extracted OKLab colors"></div>
+            <div id="swatch-detail" class="swatch-detail hidden">
+              <span id="swatch-detail-chip" class="swatch-detail-chip"></span>
+              <div class="swatch-detail-text">
+                <div id="swatch-detail-name" class="swatch-detail-name serif-title"></div>
+                <div id="swatch-detail-hex" class="swatch-detail-hex mono"></div>
+              </div>
+              <button id="btn-swatch-find" class="swatch-action-btn primary" type="button">Find similar</button>
+              <button id="btn-swatch-copy" class="swatch-action-btn" type="button">Copy</button>
+            </div>
+          </div>
 
           <label class="field-label">
             <span>Note or font name</span>
@@ -376,7 +407,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.2.0 · On-device only</div>
+            <div class="muted-small">Ooh, Shiny · v0.3.0 · On-device only</div>
           </div>
         </div>
 
