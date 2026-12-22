@@ -675,7 +675,7 @@ html, body {
   margin: 0 0 10px; color: var(--muted); font-size: 0.8rem; line-height: 1.45;
 }
 .cloud-provider-row {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 9px;
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-bottom: 9px;
 }
 .cloud-provider-btn {
   background: rgba(28, 45, 77, 0.9); border: 1px solid rgba(244, 196, 48, 0.36);
