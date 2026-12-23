@@ -48,6 +48,13 @@ test('every recording is there, cached for offline use, and as long as the code 
   assert.ok(java.includes(`CALL_MS = {${sounds.CALLS.map((c) => c.ms).join(', ')}}`));
 });
 
+test('a wingbeat is over before the one after next', async () => {
+  for (const f of readdirSync(new URL('sounds/', web)).filter((n) => n.startsWith('beat-'))) {
+    const wav = readFileSync(new URL(`sounds/${f}`, web));
+    assert.ok((wav.length - 44) / wav.readUInt32LE(28) <= 0.16, f);
+  }
+});
+
 test('a call plays the recording her bill is moving to', async () => {
   const { sounds, played } = await page();
   for (const { name, ms } of sounds.CALLS) {

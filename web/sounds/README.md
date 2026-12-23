@@ -6,7 +6,7 @@ Real recordings, cut and high-passed to take out wind and hum. Nothing here is s
 | --- | --- | --- | --- |
 | `call-1` to `call-3` | Eurasian magpie (*Pica pica*) chattering, UK | [Eurasian Magpie Calling](https://freesound.org/s/555096/) by naturenotesuk | CC0 1.0 |
 | `call-4` | Magpie chattering at a bird feeder in winter | [Magpie.wav](https://freesound.org/s/418110/) by straget | CC0 1.0 |
-| `beat-1` | Pigeon wings | [short pigeon wing flap](https://freesound.org/s/414671/) by zouzmusic | CC0 1.0 |
+| `takeoff-1`, `beat-1` | Pigeon wings | [short pigeon wing flap](https://freesound.org/s/414671/) by zouzmusic | CC0 1.0 |
 | `beat-2`, `beat-3` | Bird flapping close to the microphone | [bird wings flapping.wav](https://freesound.org/s/655322/) by 21100495 | CC0 1.0 |
 | `rustle-1` to `rustle-3` | Dry flowers and twigs | [Dry flowers and twigs rustling.wav](https://freesound.org/s/161218/) by lolamadeus | CC0 1.0 |
 | `twig-1`, `twig-2` | Small branches snapping | [few small branches snapping](https://freesound.org/s/354103/) by Bini_trns | CC0 1.0 |
