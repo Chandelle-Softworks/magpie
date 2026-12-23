@@ -82,7 +82,8 @@
 
   // One of her calls, for her bill to move to: bird.call(MagpieSounds.pickCall()). The event that follows plays it.
   function pickCall() {
-    const { ms, notes } = CALLS.find((c) => c.name === choose(CALLS.map((k) => k.name)));
+    const name = choose(CALLS.map((c) => c.name));
+    const { ms, notes } = CALLS.find((c) => c.name === name);
     return { duration: ms, notes };
   }
 

@@ -125,7 +125,8 @@
         <!-- Empty State -->
         <div id="empty-state" class="empty-state">
           <div class="mascot-hero">
-            <img src="icons/magpie-key.svg" alt="Magpie holding a gleaming brass key" class="mascot-hero-img" />
+            <img id="empty-magpie" src="icons/magpie-key.svg" alt="Magpie holding a brass key" class="mascot-hero-img" />
+            <div id="empty-branch" class="empty-branch" aria-hidden="true"></div>
           </div>
           <h1 class="empty-quote serif-title">Nothing shiny. Tragic.</h1>
           <p class="empty-sub">Point at something shiny, drop a photo, or raid the Shiny Test bench.</p>
@@ -413,6 +414,9 @@
     <!-- The magpie carrying a find to the nest, and finds flung out of it -->
     <div id="flight-layer" class="flight-layer" aria-hidden="true"></div>
 
+    <!-- The 3D magpie -->
+    <div id="magpie-layer" class="magpie-layer" aria-hidden="true"></div>
+
     <!-- Toast Bar -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite">
       <span id="toast-text" class="serif-toast">Stashed.</span>
@@ -428,6 +432,10 @@
   <script src="flight.js"></script>
   <script src="nest.js"></script>
   <script src="wings.js"></script>
+  <script src="bird/three.min.js"></script>
+  <script src="bird/model.js"></script>
+  <script src="bird/magpie3d.js"></script>
+  <script src="nestbird.js"></script>
   <script src="sounds.js"></script>
   <script src="app.js"></script>
 </body>

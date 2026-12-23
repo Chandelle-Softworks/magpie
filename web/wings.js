@@ -59,10 +59,10 @@
 
   // The first corner where she fits on screen, or failing that the roomiest. `held` is the one she already
   // has hold of, which she keeps if she can.
-  function bestCorner(centre, w, h, degrees, scale, box, reach = FULL, held = -1, room = 44) {
+  function bestCorner(centre, w, h, degrees, scale, box, reach = FULL, held = -1, room = 44, stance = pose) {
     let best = 0, bestSpill = Infinity;
     for (const i of held < 0 ? [0, 1, 2, 3] : [held, 0, 1, 2, 3]) {
-      const { body } = pose(centre, corner(centre, w, h, degrees, scale, i, reach));
+      const { body } = stance(centre, corner(centre, w, h, degrees, scale, i, reach));
       const spill = Math.max(0, box.left + room - body.x, body.x - box.right + room, box.top + room - body.y, body.y - box.bottom + room);
       if (spill === 0) return i;
       if (spill < bestSpill) { best = i; bestSpill = spill; }
@@ -206,12 +206,13 @@
     // getTarget runs every frame: { x, y, tilt, flip, scale } for her beak, or null once there is nothing to
     // hold. Without a tilt she keeps the look of flying past.
     // linger: go home after this many ms. arrive: called once she is within `near` px of it.
+    // take: makes what she picks up there.
     function help(getTarget, opts = {}) {
       clearTimeout(timer);
       const first = getTarget();
       if (!first) return;
       target = getTarget;
-      arrive = opts.arrive || null;
+      arrive = opts.take ? () => { give(opts.take()); if (opts.arrive) opts.arrive(); } : opts.arrive || null;
       near = opts.near || 14;
       homing = false;
       if (!el) {
@@ -257,7 +258,29 @@
       el.appendChild(loot);
     }
 
-    return { help, home, give, letGo, follows: (getTarget) => Boolean(el) && !homing && target === getTarget, position: () => (el ? { x: at.x, y: at.y } : nest()) };
+    // She keeps up with it to the edge of the screen, then heads home
+    function seeOff(path, ms) {
+      const clamp = (v, max) => Math.max(110, Math.min(max - 110, v));
+      let end = path();
+      help(() => { end = path() || end; return { x: clamp(end.x, global.innerWidth), y: clamp(end.y, global.innerHeight) }; }, { linger: ms });
+    }
+
+    // One lap of the nest, stirring it up
+    function stir(spot) {
+      const began = performance.now();
+      help(() => {
+        const a = -0.6 - ((performance.now() - began) / 620) * Math.PI * 2;
+        return { x: spot.x + spot.rx * Math.cos(a), y: spot.y + spot.ry * Math.sin(a) };
+      }, { linger: 640 });
+    }
+
+    function poke() {
+      perch.classList.remove('poked');
+      void perch.offsetWidth;
+      perch.classList.add('poked');
+    }
+
+    return { solid: false, stance: pose, seeOff, stir, poke, call() {}, glance() {}, refresh() {}, help, home, letGo, follows: (getTarget) => Boolean(el) && !homing && target === getTarget, position: () => (el ? { x: at.x, y: at.y } : nest()) };
   }
 
   global.MagpieWings = { create, pose, corner, bestCorner, cutoutReach, step, follow };
