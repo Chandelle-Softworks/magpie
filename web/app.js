@@ -14,7 +14,7 @@
     'No regrets.'
   ];
 
-  const HUNGRY_QUIPS = ['Hungry.', 'Feed me first.', 'I can’t hear you over my stomach.'];
+  const HUNGRY_QUIPS = ['Hungry.', 'Find me a photo of food.', 'I can’t hear you over my stomach.'];
 
   const DISCARD_QUIPS = [
     'Out it goes.',
@@ -50,6 +50,9 @@
     knobTimer: null,
     // Too hungry to do as she is told: she ignores advice and fetches back what was flung out
     hungry: false,
+    // Something has been in a nest here before. Until then this is the first setup, the one time she
+    // stands in the empty nest with the key.
+    movedIn: false,
 
     // Studio state
     studioMode: 'object',
@@ -111,16 +114,17 @@
   // finds she has had a look at (perch.js gives them one while she is out).
   async function teachMagpie(find, kind) {
     const look = find.look || ((await MagpieStore.getFind(find.id)) || {}).look;
-    let heard = !state.hungry;
+    const listening = !state.hungry;
+    let heard = listening;
     if (look) await changeTaste((t) => { const res = MagpieTaste.teach(t, find.id, kind, look); heard = res.heard; return res.taste; });
-    return heard;
+    return heard || listening;
   }
 
+  // She eats what she finds on the screen while she is out, so only where she can go out does she get hungry
   function showHunger(taste) {
-    state.hungry = MagpieTaste.hungry(taste);
-    $('btn-treat').classList.toggle('hidden', !state.hungry || $('nest-watcher').classList.contains('hidden'));
+    state.hungry = Boolean(perchBridge) && MagpieTaste.hungry(taste);
     $('perch-hunger').textContent = state.hungry
-      ? 'Hungry. She won’t learn, and she fetches back what you fling out.'
+      ? 'Hungry. She’s not listening.'
       : 'Fed. She’s listening.';
   }
 
@@ -130,14 +134,6 @@
       const taste = MagpieTaste.tidy(t);
       return taste.fedAt ? taste : { ...taste, fedAt: Date.now() };
     }));
-  }
-
-  async function feedMagpie() {
-    let learned = 0;
-    await changeTaste((t) => { const res = MagpieTaste.feed(t); learned = res.learned; return res.taste; });
-    haptic('stash');
-    nudgeWatcher();
-    showToast(learned ? `Fed. She thought over ${learned} thing${learned === 1 ? '' : 's'} you told her.` : 'Fed. She’s listening.');
   }
 
   // Hungry, she goes out and brings back something you flung out
@@ -155,7 +151,52 @@
     state.finds = [...state.finds.filter((f) => f.id !== find.id), find];
     queueCloudBackup();
     state.layerIndex = 0;
-    await carryToNest(find, () => showToast('She’s hungry. She wants this back.'));
+    await carryToNest(find, () => showToast('She’s hungry. She wants this back.'), outside());
+  }
+
+  // ---- The Magpie Trinket Hoard ----
+  function openHoard() {
+    const list = $('hoard-list');
+    if (!list.childElementCount) {
+      for (const trinket of MagpieHoard.TRINKETS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hoard-trinket';
+        btn.append(MagpieHoard.draw(trinket), trinket.name);
+        btn.addEventListener('click', () => {
+          $('hoard-modal').classList.add('hidden');
+          stashFind(MagpieHoard.make(trinket.id), null, middleOf($('btn-hoard')));
+        });
+        list.appendChild(btn);
+      }
+    }
+    $('hoard-modal').classList.remove('hidden');
+  }
+
+  // How likely she is to throw a trinket out each time she thinks about it (FETCH_EVERY_MS)
+  const THROW_CHANCE = 0.2;
+
+  // Now and then she goes off a trinket and throws it out. Only ever something out of the hoard: see hoard.js.
+  async function throwTrinketOut() {
+    const busy = () => document.hidden || state.flight || state.carryingId || state.held || state.picked || state.building || state.isGridView || state.isRummaging
+      || Boolean(document.querySelector('.modal:not(.hidden)')) || !$('toast').classList.contains('hidden') || !$('bird-overlay').classList.contains('hidden');
+    if (busy() || Math.random() > THROW_CHANCE) return;
+    const shown = MagpieHoard.throwable(state.finds).map((find) => [find, findElement(find.id)]).filter(([, el]) => el);
+    if (!shown.length) return;
+    const [find, el] = shown[Math.floor(Math.random() * shown.length)];
+    if (!state.reduceMotion) {
+      await new Promise((there) => {
+        takeHold(el, () => find, undefined, there, true);
+        setTimeout(there, 1400);
+      });
+      // The user may be doing something by now, and that comes first
+      if (busy() || !isHolding(el) || !el.isConnected || !state.finds.includes(find) || !MagpieHoard.mayThrow(find)) {
+        if (isHolding(el) && !state.held && !state.picked) wings.home(0);
+        return;
+      }
+      throwOff(el, find, (find.x ?? 0.5) < 0.5 ? -0.9 : 0.9, -0.9);
+    }
+    await tossOut(find, `She’s gone off the ${MagpieHoard.named(find.hoard).name}.`, false, true);
   }
 
   // What she brought in while she was out over other apps
@@ -177,8 +218,8 @@
     if (!perchBridge) return;
     const { out, auto } = JSON.parse(perchBridge.perchStatus());
     $('perch-out').classList.remove('hidden');
-    $('btn-perch').textContent = out ? 'Call her home' : 'Send her out';
-    $('btn-perch').dataset.out = out ? '1' : '';
+    $('btn-nest-perch').classList.remove('hidden');
+    $('btn-perch').textContent = $('nest-perch-label').textContent = out ? 'Call her home' : 'Send her out';
     $('toggle-perch-auto').checked = auto;
   }
 
@@ -188,6 +229,15 @@
     welcomeHaul();
     checkHunger();
     if (note) showToast(note);
+  };
+
+  // "Edit" on something she is carrying: it is in the nest by now, so open it for another cut
+  window.MagpieRecut = async function (id) {
+    await welcomeHaul();
+    const find = state.finds.find((f) => f.id === id) || await MagpieStore.getFind(id);
+    if (!find) return;
+    if (!state.finds.includes(find)) state.finds.push(find);
+    openStudio('photo', find.kind, find);
   };
 
   function formatRelativeSync(ts) {
@@ -245,6 +295,14 @@
     return new Promise((resolve) => {
       $('bird-speech').textContent = line;
       const overlay = $('bird-overlay');
+      if (wings.solid) {
+        const ms = state.reduceMotion ? Math.min(420, durationMs) : durationMs;
+        overlay.classList.remove('hidden');
+        const size = Math.min(260, window.innerWidth * 0.62);
+        wings.moment({ x: window.innerWidth / 2 - size * 0.42, y: window.innerHeight / 2 - (state.reduceMotion ? 110 : 40), facing: 'left', size }, ms);
+        setTimeout(() => { overlay.classList.add('hidden'); resolve(); }, ms);
+        return;
+      }
       const carrier = $('bird-carrier');
       const loot = $('carried-loot');
 
@@ -282,11 +340,8 @@
   }
 
   // ---- Drop-off flight ----
-  const BIRD_WIDTH = 210;
-  const BIRD_HEIGHT = BIRD_WIDTH * 251 / 346;
-  // Beak tip from the middle of the swoop artwork, which faces left
-  const BEAK = { x: -0.43 * BIRD_WIDTH, y: 0.29 * BIRD_HEIGHT };
   const LOOT_SIZE = 88;
+  const CARRY_SCALE = 1.35; // she comes a little closer when she has a find in her beak
   const DROP_HEIGHT = 54;
 
   // A hidden page can pause animations, so never wait on one for longer than it should take
@@ -298,15 +353,41 @@
     return document.querySelector(`${state.isGridView ? '#grid-view .grid-card' : '#nest-canvas .nest-item'}[data-id="${id}"]`);
   }
 
-  function nudgeWatcher() {
-    const w = $('nest-watcher');
-    w.classList.remove('poked');
-    void w.offsetWidth;
-    w.classList.add('poked');
+  // ---- Her helping out ----
+  const still = () => state.reduceMotion;
+  // What she does is told to the page as 'magpie' events ({ name, ... }), for sounds and the like
+  const tell = (name, detail) => window.dispatchEvent(new CustomEvent('magpie', { detail: { name, ...detail } }));
+  const wings = MagpieNestBird.create({ layer: $('magpie-layer'), place: herPlace, still, onEvent: tell, onFrame: aroundHer })
+    || MagpieWings.create({ layer: $('flight-layer'), perch: $('nest-watcher'), still });
+  document.body.classList.toggle('bird3d', wings.solid);
+  if (wings.solid) $('empty-branch').innerHTML = MagpieNest.pieceSvg('branch', 11);
+
+  // Where she belongs when there is nothing to do: feet on something real, or null for off the page
+  function herPlace() {
+    if (!$('settings-modal').classList.contains('hidden')) {
+      const r = $('settings-modal').firstElementChild.getBoundingClientRect();
+      return { id: 'settings', x: r.right - 92, y: r.top + 3, facing: 'left', size: 150, key: true, keyAt: middleOf($('btn-settings')) };
+    }
+    if (!$('studio-modal').classList.contains('hidden') || state.isGridView) return null;
+    if (!state.finds.length) {
+      const r = $('empty-branch').getBoundingClientRect();
+      return { id: 'empty', x: r.left + r.width * 0.46, y: r.top + r.height * 0.5, facing: 'left', size: 250, key: !state.movedIn };
+    }
+    const r = $('nest-canvas').getBoundingClientRect(), rim = MagpieNest.rimShape(r.width, r.height);
+    const p = MagpieNest.rimPoint(rim, -1.08, -rim.thickness * 0.34);
+    return { id: 'rim', x: r.left + p.x, y: r.top + p.y, facing: 'left', size: 160 };
   }
 
-  // ---- Her helping out ----
-  const wings = MagpieWings.create({ layer: $('flight-layer'), perch: $('nest-watcher'), still: () => state.reduceMotion });
+  // The parts of the page a finger can touch her by go where she goes
+  function aroundHer({ body, mode }) {
+    const watcher = $('nest-watcher'), knob = $('turn-knob');
+    const place = (el, box) => { el.style.left = `${body.x - box.left}px`; el.style.top = `${body.y - box.top}px`; };
+    if (!knob.classList.contains('hidden')) place(knob, $('nest-canvas').getBoundingClientRect());
+    else if (!watcher.classList.contains('hidden')) {
+      place(watcher, $('nest-canvas').getBoundingClientRect());
+      watcher.classList.toggle('away', mode !== 'stand');
+    }
+  }
 
   // Where the middle of something in the nest is right now, mid-animation or not
   function middleOf(el) {
@@ -336,39 +417,49 @@
   }
 
   function roomiestCorner(el, thing) {
-    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el));
+    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance);
   }
 
-  // She takes hold of it by a corner and keeps hold wherever it goes
-  function takeHold(el, get, corner = roomiestCorner(el, get())) {
+  let hold = null;
+  const isHolding = (el) => Boolean(hold) && hold.el === el && wings.follows(hold.where);
+  const heldCorner = (el) => (isHolding(el) ? hold.corner : -1);
+
+  // She takes hold of it by a corner and keeps hold wherever it goes. stand: it is staying put, so she does it
+  // on her feet
+  function takeHold(el, get, corner = roomiestCorner(el, get()), arrive = null, stand = false) {
     finishFlight();
-    let flip = false;
-    const reach = reachOf(el);
-    wings.help(() => {
-      if (!el.isConnected || !el.offsetWidth) return null;
-      const thing = get(), middle = middleOf(el);
-      const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reach);
-      const pose = MagpieWings.pose(middle, grip, flip);
-      flip = pose.flip;
-      // Keeps right up with a piece she is bringing in
-      return { x: grip.x, y: grip.y, tilt: pose.tilt, flip, snug: performance.now() < (carriedUntil.get(el) || 0) };
-    });
+    if (!isHolding(el) || hold.corner !== corner) {
+      let flip = false;
+      const reach = reachOf(el);
+      hold = {
+        el, corner,
+        where() {
+          if (!el.isConnected || !el.offsetWidth) return null;
+          const thing = get(), middle = middleOf(el);
+          const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reach);
+          const pose = wings.stance(middle, grip, flip);
+          flip = pose.flip;
+          return { x: grip.x, y: grip.y, tilt: pose.tilt, flip };
+        }
+      };
+    }
+    wings.help(hold.where, { arrive, hold: true, stand });
   }
 
-  const carriedUntil = new WeakMap();
-
-  // She brings a nest piece in from wherever she is, already holding it the way she'll set it down
+  // She brings a nest piece in from wherever she is, already holding it the way she'll set it down.
+  // Returns the corner she has it by.
   function bringIn(el, get) {
-    if (state.reduceMotion) return;
-    const thing = get(), middle = middleOf(el), from = wings.position(), pose = el.style.transform;
-    const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, roomiestCorner(el, thing), reachOf(el));
+    const thing = get(), corner = roomiestCorner(el, thing);
+    if (state.reduceMotion) return corner;
+    const from = wings.position(), pose = el.style.transform;
+    const grip = MagpieWings.corner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reachOf(el));
     const dx = from.x - grip.x, dy = from.y - grip.y;
-    carriedUntil.set(el, performance.now() + 560);
     el.animate([
       { transform: `translate(${dx}px, ${dy}px) ${pose}`, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' },
       { transform: `translate(0, -12px) ${pose}`, offset: 0.82, easing: 'ease-in' },
       { transform: `translate(0, 0) ${pose}` }
     ], { duration: 540 });
+    return corner;
   }
 
   // Ends a flight early with everything where it belongs
@@ -376,17 +467,35 @@
     if (state.flight) state.flight.finish();
   }
 
-  // She carries a find in, drops it on its spot, then flies back to her perch.
+  // Where the last thing flung out went, for when she fetches it back
+  function outside() {
+    return state.wentOut || { x: window.innerWidth + 130, y: window.innerHeight * 0.4 };
+  }
+
+  // What she carries it as
+  function lootOf(find) {
+    if (find.kind === 'color') {
+      const chip = document.createElement('div');
+      chip.className = 'loot-chip';
+      const swatch = document.createElement('span');
+      swatch.style.background = find.hex || '#F4C430';
+      chip.appendChild(swatch);
+      return chip;
+    }
+    const img = document.createElement('img');
+    img.src = find.stickerDataUrl;
+    img.alt = '';
+    return img;
+  }
+
+  // She picks a find up at `from`, drops it on its spot, then goes home. New finds come up from the
+  // shutter button. Resolves when it drops.
   // The find is already saved, so closing the app mid-flight loses nothing.
-  async function carryToNest(find, onDrop) {
+  async function carryToNest(find, onDrop, from = middleOf($('btn-open-camera'))) {
     finishFlight();
     hideKnob();
-    wings.land();
     state.carryingId = find.id;
     render();
-    const watcher = $('nest-watcher');
-    const layer = $('flight-layer');
-    let flyer = null;
     let dropped = false;
 
     const drop = () => {
@@ -421,88 +530,37 @@
     if (!el) { drop(); return; }
     if (state.isGridView) el.scrollIntoView({ block: 'nearest' });
 
-    const flight = {
-      over: false,
-      finish() {
-        if (flight.over) return;
-        flight.over = true;
-        if (state.flight === flight) state.flight = null;
-        if (flyer) flyer.remove();
-        watcher.classList.remove('away');
-        drop();
-      }
+    let spot = middleOf(el);
+    const over = (up) => () => {
+      const now = findElement(find.id);
+      if (now && now.offsetWidth) spot = middleOf(now);
+      return { x: spot.x, y: spot.y - DROP_HEIGHT - LOOT_SIZE / 2 - up, scale: CARRY_SCALE };
     };
-    state.flight = flight;
 
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const spot = el.getBoundingClientRect();
-    const target = { x: spot.left + spot.width / 2, y: spot.top + spot.height / 2 };
-    const hover = { x: target.x - BEAK.x, y: target.y - DROP_HEIGHT - LOOT_SIZE / 2 - BEAK.y };
-    const start = { x: vw + BIRD_WIDTH, y: Math.min(vh * 0.8, hover.y + vh * 0.35) };
-
-    flyer = document.createElement('div');
-    flyer.className = 'flyer';
-    flyer.innerHTML = '<div class="flyer-turn"><img src="icons/magpie-swoop.svg" alt="" class="flyer-bird" /></div><div class="flyer-loot"></div>';
-    flyer.style.width = `${BIRD_WIDTH}px`;
-    flyer.style.height = `${BIRD_HEIGHT}px`;
-    const loot = flyer.querySelector('.flyer-loot');
-    loot.style.left = `${BIRD_WIDTH / 2 + BEAK.x}px`;
-    loot.style.top = `${BIRD_HEIGHT / 2 + BEAK.y}px`;
-    if (find.kind === 'color') {
-      const chip = document.createElement('div');
-      chip.className = 'flyer-chip';
-      const swatch = document.createElement('span');
-      swatch.style.background = find.hex || '#F4C430';
-      chip.appendChild(swatch);
-      loot.appendChild(chip);
-    } else {
-      const img = document.createElement('img');
-      img.src = find.stickerDataUrl;
-      img.alt = '';
-      loot.appendChild(img);
-    }
-    watcher.classList.remove('landed', 'poked');
-    watcher.classList.add('away');
-    layer.appendChild(flyer);
-
-    const fly = (points, pose, timing) => played(flyer.animate(points.map((p, i) => {
-      const { scale = 1, tilt = 0 } = pose(i / (points.length - 1));
-      return { transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) rotate(${tilt}deg) scale(${scale})` };
-    }), { fill: 'forwards', ...timing }), timing.duration);
-
-    // In, with the find swinging from her beak
-    await fly(
-      MagpieFlight.arc(start, { x: (start.x + hover.x) / 2, y: hover.y - 40 }, hover),
-      (k) => ({ scale: 0.8 + 0.2 * k, tilt: 14 * (1 - k) }),
-      { duration: 820, easing: 'cubic-bezier(0.3, 0.1, 0.3, 1)' }
-    );
-    if (flight.over) return;
-
-    // Let go, lift a little with the weight gone, and turn for home
-    loot.remove();
-    drop();
-    const rise = { x: hover.x + 6, y: hover.y - 22 };
-    flyer.querySelector('.flyer-turn').animate(
-      [{ transform: 'scaleX(1)' }, { transform: 'scaleX(-1)' }],
-      { duration: 200, delay: 170, fill: 'forwards', easing: 'ease-in-out' }
-    );
-    await fly([hover, rise], () => ({}), { duration: 370, easing: 'ease-out' });
-    if (flight.over) return;
-
-    // Back to her perch, or off the top corner when the perch isn't showing
-    const perch = watcher.getBoundingClientRect();
-    const home = perch.width
-      ? { x: perch.left + perch.width / 2, y: perch.top + perch.height / 2 }
-      : { x: vw + BIRD_WIDTH, y: -BIRD_HEIGHT };
-    const homeScale = perch.width ? perch.width / BIRD_WIDTH : 0.7;
-    await fly(
-      MagpieFlight.arc(rise, { x: (rise.x + home.x) / 2, y: Math.max(rise.y, home.y) + 30 }, home),
-      (k) => ({ scale: 1 + (homeScale - 1) * k, tilt: -12 * Math.sin(Math.PI * k) }),
-      { duration: 680, easing: 'cubic-bezier(0.45, 0, 0.3, 1)' }
-    );
-    if (flight.over) return;
-    flight.finish();
-    watcher.classList.add('landed');
+    await new Promise((resolve) => {
+      const flight = {
+        over: false,
+        finish() {
+          if (flight.over) return;
+          flight.over = true;
+          clearTimeout(flight.late);
+          if (state.flight === flight) state.flight = null;
+          wings.letGo();
+          drop();
+          // Up a little with the weight gone, then home, unless there is something else to do
+          wings.help(over(26), { linger: 200 });
+          resolve();
+        }
+      };
+      state.flight = flight;
+      // A hidden page draws no frames, and then she never gets there
+      flight.late = setTimeout(flight.finish, 3500);
+      wings.help(() => ({ ...from, scale: CARRY_SCALE }), {
+        near: 34,
+        take: () => lootOf(find),
+        arrive: () => wings.help(over(0), { arrive: flight.finish })
+      });
+    });
   }
 
   function spawnLandingGlint(px, py) {
@@ -616,9 +674,10 @@
     }
 
     const empty = state.finds.length === 0;
+    if (!empty) moveIn();
+    else showEmptyMagpie();
     $('empty-state').classList.toggle('hidden', !empty || state.isGridView);
     $('nest-watcher').classList.toggle('hidden', empty || state.isGridView);
-    $('btn-treat').classList.toggle('hidden', !state.hungry || empty || state.isGridView);
 
     const { visible, totalLayers } = getVisibleLayerFinds();
     const showLayers = !state.isGridView && totalLayers > 1;
@@ -642,6 +701,21 @@
       drawNest();
     }
     placeKnob();
+    wings.refresh();
+  }
+
+  function moveIn() {
+    if (state.movedIn) return;
+    state.movedIn = true;
+    MagpieStore.setSetting('movedIn', true);
+  }
+
+  function showEmptyMagpie() {
+    const img = $('empty-magpie');
+    const src = state.movedIn ? 'icons/magpie-perched.svg' : 'icons/magpie-key.svg';
+    if (img.getAttribute('src') === src) return;
+    img.src = src;
+    img.alt = state.movedIn ? 'Magpie standing in the empty nest' : 'Magpie holding a brass key';
   }
 
   function renderNestCanvas(items, hasSearch, scores) {
@@ -748,7 +822,7 @@
       if (state.held && state.held.el.isConnected) return;
       fingers.clear();
       thing = get();
-      hideKnob();
+      hideKnob(el);
       const rect = canvas.getBoundingClientRect();
       held = { x: (thing.x ?? 0.5) * rect.width, y: (thing.y ?? 0.5) * rect.height };
       moved = false;
@@ -812,6 +886,7 @@
       el.style.transform = restingPose(thing);
       if (moved) save(thing);
       if (moved || state.building) pick({ el, get, save });
+      if (!moved && !state.building) wings.home();
       if (!moved && tap && !cancelled) tap(thing, { el, get, save });
     };
     el.addEventListener('pointerup', (e) => finish(e, false));
@@ -845,20 +920,21 @@
     restKnob();
   }
 
-  function hideKnob() {
+  // `held` is what the finger just took, which she needn't let go of
+  function hideKnob(held = null) {
     clearTimeout(state.knobTimer);
     if (state.picked) state.picked.el.classList.remove('picked');
     state.picked = null;
     $('turn-knob').classList.add('hidden');
     $('turn-hint').classList.add('hidden');
-    wings.home();
+    if (!state.flight && !(held && isHolding(held))) wings.home();
     $('btn-piece-out').disabled = true;
   }
 
   // Outside building it goes away by itself, so it never sits on top of the finds
   function restKnob() {
     clearTimeout(state.knobTimer);
-    if (!state.building) state.knobTimer = setTimeout(hideKnob, 6000);
+    if (!state.building) state.knobTimer = setTimeout(() => hideKnob(), 6000);
   }
 
   function placeKnob() {
@@ -868,13 +944,11 @@
     const { el } = p, thing = p.get(), canvas = $('nest-canvas');
     const middle = { x: (thing.x ?? 0.5) * canvas.clientWidth, y: (thing.y ?? 0.5) * canvas.clientHeight };
     const shape = [middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1];
-    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el));
-    if (p.corner !== corner) {
-      p.corner = corner;
-      takeHold(el, p.get, corner);
-    }
+    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance);
+    p.corner = corner;
+    takeHold(el, p.get, corner, null, true);
     const grip = MagpieWings.corner(...shape, corner, reachOf(el));
-    const { body } = MagpieWings.pose(middle, grip);
+    const { body } = wings.stance(middle, grip);
     const knob = $('turn-knob');
     knob.style.left = `${body.x}px`;
     knob.style.top = `${body.y}px`;
@@ -1151,14 +1225,10 @@
     void env.offsetWidth;
     env.classList.add('rustle');
     if (!state.reduceMotion) {
-      // One lap of the nest, stirring it up
       finishFlight();
       hideKnob();
-      const box = $('nest-canvas').getBoundingClientRect(), began = performance.now();
-      wings.help(() => {
-        const a = -0.6 - ((performance.now() - began) / 620) * Math.PI * 2;
-        return { x: box.left + box.width * (0.5 + 0.3 * Math.cos(a)), y: box.top + box.height * (0.5 + 0.28 * Math.sin(a)) };
-      }, 640);
+      const box = state.isGridView ? null : $('nest-canvas').getBoundingClientRect();
+      if (box) wings.stir({ x: box.left + box.width * 0.5, y: box.top + box.height * 0.5, rx: box.width * 0.3, ry: box.height * 0.28 }, 1700);
     }
 
     const now = Date.now();
@@ -1433,16 +1503,18 @@
     $('studio-refine').classList.add('hidden');
     updateReticlePosition(false);
 
+    // Nothing to look at yet
+    state.sourceCanvas = state.sourceImageData = null;
+    $('source-canvas').width = $('source-canvas').width;
+    $('stage-hint').classList.add('hidden');
+    clearLivePreview();
+    updateTargetHud('idle', false);
+
     if (recutFind && recutFind.originalDataUrl) {
-      loadDataUrlIntoStudio(recutFind.originalDataUrl, true);
+      loadDataUrlIntoStudio(recutFind.originalDataUrl, true, recutFind.cutDataUrl);
       return;
     }
-    if (initialSource === 'bench') {
-      stopCamera();
-      loadBenchScene('brass-key');
-    } else {
-      startCameraOrFallback();
-    }
+    if (initialSource === 'camera') startCamera(); else stopCamera();
   }
 
   function closeStudio() {
@@ -1461,7 +1533,7 @@
     refreshLivePreview();
   }
 
-  async function startCameraOrFallback() {
+  async function startCamera() {
     stopCamera();
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       try {
@@ -1480,7 +1552,8 @@
         return;
       } catch (_) {}
     }
-    loadBenchScene('brass-key');
+    // A photo may have been picked while the camera was being asked for
+    if (!state.sourceCanvas) $('stage-hint').classList.remove('hidden');
   }
 
   function stopCamera() {
@@ -1494,20 +1567,10 @@
     $('source-canvas').classList.remove('hidden');
   }
 
-  function loadBenchScene(sceneId) {
-    stopCamera();
-    state.hasUserTap = false;
-    state.targetLoop = null;
-    document.querySelectorAll('.bench-chip').forEach((c) => c.classList.toggle('active', c.dataset.scene === sceneId));
-    setStudioSourceCanvas(MagpieCutter.createShinyTestScene(sceneId));
-    if (sceneId === 'bodoni-type') { setStudioMode('font'); $('input-font-name').value = 'Bodoni'; }
-    else if (sceneId === 'wax-seal') setStudioMode('stamp');
-    else if (state.studioMode === 'font') setStudioMode('object');
-  }
-
   function setStudioSourceCanvas(canvas) {
     const fitted = MagpieCutter.fitCanvas(canvas, 520);
     if (!fitted) return;
+    $('stage-hint').classList.add('hidden');
     state.sourceCanvas = fitted.canvas;
     state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
     // A lock found in the previous picture means nothing in this one
@@ -1527,16 +1590,35 @@
     if (state.studioMode === 'color') sampleColorAtReticle();
   }
 
-  function loadDataUrlIntoStudio(dataUrl, autoSnatch = false) {
+  // cutDataUrl = where the magpie cut it out herself, to start from
+  function loadDataUrlIntoStudio(dataUrl, autoSnatch = false, cutDataUrl = '') {
     const img = new Image();
     img.onload = () => {
       stopCamera();
       state.hasUserTap = false;
       state.targetLoop = null;
       setStudioSourceCanvas(img);
-      if (autoSnatch) runSnatch();
+      if (cutDataUrl) startFromCut(cutDataUrl);
+      else if (autoSnatch) runSnatch();
     };
     img.src = dataUrl;
+  }
+
+  function startFromCut(cutDataUrl) {
+    const cut = new Image();
+    cut.onload = () => {
+      const { width: w, height: h } = state.sourceImageData;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(cut, 0, 0, w, h);
+      const { data } = ctx.getImageData(0, 0, w, h);
+      state.workMask = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] >= 128) state.workMask[i] = 255;
+      openRefineStep('Her cut. Tap to add or remove a part.');
+    };
+    cut.onerror = () => runSnatch();
+    cut.src = cutDataUrl;
   }
 
   function updateReticlePosition(pulse = true) {
@@ -1591,8 +1673,9 @@
         palette: [{ hex, r, g, b, ...lab, weight: 1 }],
         stickerDataUrl: '', originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
+      const recutId = state.recuttingFindId;
       closeStudio();
-      await stashFind(payload);
+      await stashFind(payload, recutId);
       return;
     }
 
@@ -1603,8 +1686,9 @@
         kind: 'picture', title: 'Photo print', palette,
         stickerDataUrl: printUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
+      const recutId = state.recuttingFindId;
       closeStudio();
-      await stashFind(payload);
+      await stashFind(payload, recutId);
       return;
     }
 
@@ -1723,16 +1807,21 @@
       title: fontName || (state.studioMode === 'stamp' ? 'Stamp' : state.studioMode === 'font' ? 'Font scrap' : 'Shiny find'),
       palette, stickerDataUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
     };
+    const recutId = state.recuttingFindId;
     closeStudio();
-    await stashFind(payload);
+    await stashFind(payload, recutId);
   }
 
-  async function stashFind(payload) {
-    if (state.recuttingFindId) {
-      const existing = state.finds.find((f) => f.id === state.recuttingFindId);
+  // recutId = the find this is a new cut of, which keeps its place, title and note
+  async function stashFind(payload, recutId = null, from = undefined) {
+    if (recutId) {
+      const existing = state.finds.find((f) => f.id === recutId);
       if (existing) {
-        Object.assign(existing, payload, { updatedAt: Date.now() });
+        const { title, note } = existing;
+        Object.assign(existing, payload, { title: title || payload.title, note: note || payload.note, updatedAt: Date.now() });
         delete existing.look;
+        delete existing.cutDataUrl;
+        delete existing.hoard; // it may be cut from another photo by now, so it is no longer hers to throw out
         await MagpieStore.saveFind(existing);
         queueCloudBackup();
         await carryToNest(existing, () => showToast('Stashed.'));
@@ -1763,24 +1852,32 @@
       createdAt: now,
       updatedAt: now
     };
+    if (payload.hoard) find.hoard = payload.hoard;
     state.finds.push(find);
     await MagpieStore.saveFind(find);
     queueCloudBackup();
     state.layerIndex = 0;
-    await carryToNest(find, () => showToast('Stashed.', { type: 'stash', findId: find.id }));
+    await carryToNest(find, () => showToast('Stashed.', { type: 'stash', findId: find.id }), from);
   }
 
   // Takes a find out at once. Undo covers everything tossed while it is on screen, not just the last.
   // Flung finds she can still fetch back when hungry; thrown out from its sheet, a find is gone for good.
-  async function tossOut(find, line, flung = false) {
+  // hers: her own idea, so there is no lesson in it for her
+  async function tossOut(find, line, flung = false, hers = false) {
     const earlier = tossUndoShowing() ? state.lastUndoAction.finds : [];
     const finds = [...earlier, { ...find }];
     state.finds = state.finds.filter((f) => f.id !== find.id);
     render();
     showToast(finds.length > 1 ? `${finds.length} tossed out.` : line, { type: 'discard', finds });
-    const heard = await teachMagpie(find, 'flung');
-    if (flung) await MagpieStore.addFlung(find);
-    await MagpieStore.deleteFind(find.id);
+    const removal = (async () => {
+      const heard = hers || await teachMagpie(find, 'flung');
+      if (flung) await MagpieStore.addFlung(find);
+      await MagpieStore.deleteFind(find.id);
+      return heard;
+    })();
+    // A quick Undo waits for this, or the removal would land after the find was put back
+    state.removing = Promise.allSettled([state.removing, removal]);
+    const heard = await removal;
     queueCloudBackup();
     if (!heard && flung && tossUndoShowing() && state.lastUndoAction.finds === finds) $('toast-text').textContent = `${line} She’s too hungry to care.`;
   }
@@ -1805,11 +1902,14 @@
       played(anim, duration).then(() => flung.remove());
       // She sees it off, then heads home
       const thrown = performance.now();
-      const clamp = (v, max) => Math.max(110, Math.min(max - 110, v));
-      wings.help(() => {
-        const p = points[Math.min(points.length - 1, Math.floor((performance.now() - thrown) / 40))];
-        return { x: clamp(p.x, window.innerWidth), y: clamp(p.y, window.innerHeight) };
-      }, 420);
+      const clamp = (v, max, rim) => Math.max(rim, Math.min(max - rim, v));
+      wings.seeOff(() => {
+        const k = Math.min(1, (performance.now() - thrown) / duration) * (points.length - 1);
+        const a = points[Math.floor(k)], b = points[Math.ceil(k)], part = k % 1;
+        return { x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part };
+      }, wings.solid ? 700 : 420);
+      const end = points[points.length - 1];
+      state.wentOut = { x: clamp(end.x, window.innerWidth, -130), y: clamp(end.y, window.innerHeight, -130) };
     }
   }
 
@@ -1819,19 +1919,36 @@
     tossOut(find, DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)], true);
   }
 
+  // Thrown out from its sheet: she flies over, takes it by a corner and slings it out
   async function discardFindWithAnimation(find) {
     closeInspector();
-    haptic('rummage');
-
-    const itemEl = $('nest-canvas').querySelector(`.nest-item[data-id="${find.id}"]`);
-    if (itemEl && !state.reduceMotion) {
-      itemEl.classList.add('discarding');
-    }
-
     const quip = DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)];
-    await showBirdMoment(quip, 1550, find, 'discard');
-
-    await tossOut(find, 'Tossed out.');
+    const el = $('nest-canvas').querySelector(`.nest-item[data-id="${find.id}"]`);
+    const card = wings.solid && state.isGridView && !state.reduceMotion && findElement(find.id);
+    if (card) {
+      // From the grid she picks it up and flies off with it
+      const spot = middleOf(card);
+      await new Promise((gone) => {
+        setTimeout(gone, 1100);
+        wings.help(() => spot, { near: 30, take: () => { card.classList.add('carried'); return lootOf(find); }, arrive: () => { gone(); wings.home(0); } });
+      });
+      if (state.finds.includes(find)) await tossOut(find, quip);
+      return;
+    }
+    if (!el || state.isGridView || state.reduceMotion) {
+      haptic('rummage');
+      await showBirdMoment(quip, 1550, find, 'discard');
+      await tossOut(find, 'Tossed out.');
+      return;
+    }
+    el.style.pointerEvents = 'none';
+    await new Promise((there) => {
+      takeHold(el, () => find, undefined, there, true);
+      setTimeout(there, 900);
+    });
+    if (!state.finds.includes(find)) return;
+    if (el.isConnected) throwOff(el, find, (find.x ?? 0.5) < 0.5 ? -0.9 : 0.9, -0.9);
+    await tossOut(find, quip);
   }
 
   function selectInspectorSwatch(sw, btnEl) {
@@ -1961,7 +2078,7 @@
     bindBuilding();
 
     $('nest-watcher').addEventListener('click', () => {
-      nudgeWatcher();
+      wings.poke();
       haptic('tap');
       if (!tossUndoShowing()) {
         const quips = state.hungry ? HUNGRY_QUIPS : WATCHER_QUIPS;
@@ -2001,22 +2118,22 @@
     $('btn-layer-down').addEventListener('click', () => { state.layerIndex++; render(); });
 
     $('btn-empty-steal').addEventListener('click', () => openStudio('camera', 'object'));
-    $('btn-empty-seed').addEventListener('click', () => openStudio('bench', 'object'));
+    $('btn-empty-hoard').addEventListener('click', openHoard);
     $('btn-open-camera').addEventListener('click', () => openStudio('camera', 'object'));
-    $('btn-test-bench').addEventListener('click', () => openStudio('bench', 'object'));
+    $('btn-hoard').addEventListener('click', openHoard);
+    $('btn-hoard-close').addEventListener('click', () => $('hoard-modal').classList.add('hidden'));
     $('btn-upload-photo').addEventListener('click', () => $('file-input').click());
     $('btn-studio-gallery').addEventListener('click', () => $('file-input').click());
 
     $('file-input').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0]; if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => { if ($('studio-modal').classList.contains('hidden')) openStudio('bench', 'object'); loadDataUrlIntoStudio(reader.result, false); };
+      reader.onload = () => { if ($('studio-modal').classList.contains('hidden')) openStudio('photo', 'object'); loadDataUrlIntoStudio(reader.result, false); };
       reader.readAsDataURL(file); e.target.value = '';
     });
 
     $('btn-studio-close').addEventListener('click', closeStudio);
     document.querySelectorAll('.mode-tab').forEach((tab) => tab.addEventListener('click', () => setStudioMode(tab.dataset.mode)));
-    document.querySelectorAll('.bench-chip').forEach((chip) => chip.addEventListener('click', () => loadBenchScene(chip.dataset.scene)));
 
     // Pointing at the target: a tap picks the object under the finger, a ring drawn round
     // something picks the object inside the ring. Any other slide counts as a tap in its middle.
@@ -2282,7 +2399,7 @@
       find.note = e.target.value.trim(); if (find.kind === 'font') find.fontName = find.note;
       await MagpieStore.saveFind(find); queueCloudBackup(); render();
     });
-    $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('bench', find.kind, find); });
+    $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('photo', find.kind, find); });
     $('btn-insp-share').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (find) shareSingleFind(find); });
     $('btn-insp-delete').addEventListener('click', () => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId);
@@ -2315,11 +2432,11 @@
         const el = $('nest-pieces').querySelector(`[data-id="${CSS.escape(act.pieces[act.pieces.length - 1].id)}"]`);
         if (el && !state.isGridView) {
           const get = () => nest.pieces.find((p) => p.id === el.dataset.id);
-          bringIn(el, get);
-          takeHold(el, get);
+          takeHold(el, get, bringIn(el, get));
           wings.home(700);
         }
       } else if (act.type === 'discard') {
+        await state.removing;
         const now = Date.now();
         const restored = act.finds.map((f, i) => ({ ...f, updatedAt: now + i }));
         for (const f of restored) {
@@ -2335,7 +2452,7 @@
         state.layerIndex = 0;
         showToast(restored.length > 1 ? `Brought ${restored.length} back.` : 'Brought it back.');
         // She fetches the last one herself; any others are simply back in place
-        if (here.length) await carryToNest(here[here.length - 1]);
+        if (here.length) await carryToNest(here[here.length - 1], null, outside());
         else render();
       }
     });
@@ -2354,15 +2471,24 @@
 
     $('btn-settings').addEventListener('click', () => {
       $('toggle-reduce-motion').checked = state.reduceMotion;
+      $('toggle-sounds').checked = MagpieSounds.isOn();
       refreshCloudUI();
       refreshPerchUI();
       $('settings-modal').classList.remove('hidden');
     });
-    $('btn-treat').addEventListener('click', feedMagpie);
-    $('btn-perch-feed').addEventListener('click', feedMagpie);
-    $('btn-perch').addEventListener('click', () => {
+    // Opening or closing a sheet can change where she belongs
+    const sheets = new MutationObserver(() => {
+      // A sheet slides in, and she lands on its edge
+      const until = performance.now() + 600;
+      const along = () => { wings.refresh(); if (performance.now() < until) requestAnimationFrame(along); };
+      along();
+    });
+    new ResizeObserver(() => wings.refresh()).observe($('settings-modal').firstElementChild);
+    for (const id of ['settings-modal', 'studio-modal']) sheets.observe($(id), { attributes: true, attributeFilter: ['class'] });
+    for (const kind of ['pointerdown', 'pointermove']) window.addEventListener(kind, (e) => wings.glance(e.clientX, e.clientY), { passive: true });
+    for (const id of ['btn-perch', 'btn-nest-perch']) $(id).addEventListener('click', () => {
       if (!perchBridge) return;
-      if ($('btn-perch').dataset.out) perchBridge.stopPerch();
+      if (JSON.parse(perchBridge.perchStatus()).out) perchBridge.stopPerch();
       else perchBridge.startPerch();
     });
     $('toggle-perch-auto').addEventListener('change', (e) => { if (perchBridge) perchBridge.setPerchAuto(e.target.checked); });
@@ -2372,8 +2498,12 @@
       checkHunger();
       refreshPerchUI();
     });
-    setInterval(async () => { if (!document.hidden) { await checkHunger(); await fetchFlungBack(); } }, FETCH_EVERY_MS);
+    setInterval(async () => { if (!document.hidden) { await checkHunger(); await fetchFlungBack(); await throwTrinketOut(); } }, FETCH_EVERY_MS);
     $('btn-settings-close').addEventListener('click', () => $('settings-modal').classList.add('hidden'));
+    $('toggle-sounds').addEventListener('change', async (e) => {
+      MagpieSounds.setOn(e.target.checked);
+      await MagpieStore.setSetting('sounds', e.target.checked);
+    });
     $('toggle-reduce-motion').addEventListener('change', async (e) => {
       state.reduceMotion = e.target.checked; document.body.classList.toggle('reduce-motion', state.reduceMotion);
       await MagpieStore.setSetting('reduceMotion', state.reduceMotion);
@@ -2481,14 +2611,14 @@
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (!file || !file.type.startsWith('image/')) return;
       const reader = new FileReader();
-      reader.onload = () => { openStudio('bench', 'object'); loadDataUrlIntoStudio(reader.result, true); };
+      reader.onload = () => { openStudio('photo', 'object'); loadDataUrlIntoStudio(reader.result, true); };
       reader.readAsDataURL(file);
     });
   }
 
   window.MagpieReceiveSharedImage = function (dataUrl) {
     if (!dataUrl) return;
-    openStudio('bench', 'object');
+    openStudio('photo', 'object');
     loadDataUrlIntoStudio(dataUrl, true);
   };
 
@@ -2511,6 +2641,10 @@
     MagpieStore.setSetting('activeNest', state.activeNestId);
     state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
     state.maxZ = state.finds.reduce((m, f) => Math.max(m, f.zIndex || 10), 10);
+    state.movedIn = await MagpieStore.getSetting('movedIn', false);
+    // Nests from before this was kept track of
+    if (!state.movedIn && ((await MagpieStore.getAllFinds()).length || (await MagpieStore.getFlung()).length)) moveIn();
+    MagpieSounds.setOn(await MagpieStore.getSetting('sounds', true));
     const savedRM = await MagpieStore.getSetting('reduceMotion', null);
     if (savedRM !== null) state.reduceMotion = Boolean(savedRM);
     document.body.classList.toggle('reduce-motion', state.reduceMotion);

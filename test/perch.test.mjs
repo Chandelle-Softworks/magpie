@@ -19,14 +19,14 @@ function screen(photos) {
   const grain = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16) % 13 - 6;
   const put = (x, y, r, g, b) => { const p = (y * W + x) * 4; data[p] = r; data[p + 1] = g; data[p + 2] = b; };
   for (let x = 30; x < 400; x++) if (x % 9 < 4) for (let y = 40; y < 60; y++) put(x, y, 20, 20, 20);
-  for (const { y: top, h, gold = true } of photos) {
+  for (const { y: top, h, gold = true, salad = false } of photos) {
     for (let y = top; y < top + h; y++) {
       for (let x = 0; x < W; x++) {
         const g = grain();
         const d = Math.hypot(x - W / 2, y - top - h / 2);
         if (d < h * 0.25) {
           const glint = Math.hypot(x - W / 2 + h * 0.08, y - top - h / 2 + h * 0.08) < h * 0.05 ? 70 : 0;
-          if (gold) put(x, y, 205 + g + glint, 160 + g + glint, 40 + g + glint); else put(x, y, 96 + g, 78 + g, 66 + g);
+          if (salad) put(x, y, 60 + g, 170 + g, 50 + g); else if (gold) put(x, y, 205 + g + glint, 160 + g + glint, 40 + g + glint); else put(x, y, 96 + g, 78 + g, 66 + g);
         } else put(x, y, 58 + g, 66 + g, 78 + g);
       }
     }
@@ -54,9 +54,34 @@ brain.use(async (pixels) => {
   const n = pixels.length / 3;
   let warm = 0;
   for (let i = 0; i < n; i++) if (pixels[i] - pixels[2 * n + i] > 1) warm++;
-  return new Float32Array([warm / n, 0.05]);
-}, { size: 2, shiny: words([1, 0]), dull: words([0, 1]) });
+  let green = 0;
+  for (let i = 0; i < n; i++) if (pixels[n + i] - Math.max(pixels[i], pixels[2 * n + i]) > 0.5) green++;
+  return new Float32Array([warm / n, 0.05, green / n]);
+}, { size: 3, shiny: words([1, 0, 0]), dull: words([0, 1, 0]), food: words([0, 0, 1]) });
 const want = (look) => (look.s > 0 ? 0.9 : 0.1);
+
+test('tapped with food on the screen, she eats when hungry and steals when fed', async () => {
+  const both = eyesOn(screen([{ y: 150, h: 500 }, { y: 800, h: 500, salad: true }]));
+  const meal = await her.choose(both, { asked: true, hungry: true, want });
+  assert.ok(meal.eat && meal.eat.y > 0.45, 'she goes for the salad');
+  assert.ok((await her.choose(both, { asked: true, hungry: false, want })).thing.y < 0.4, 'she takes the gold');
+  const salad = eyesOn(screen([{ y: 400, h: 500, salad: true }]));
+  assert.ok((await her.choose(salad, { asked: true, hungry: false, want })).eat, 'nothing shiny, so she snacks');
+  assert.equal(await her.choose(salad, { hungry: true, want }), null, 'only when tapped');
+});
+
+test('pointed at, she takes what is under your finger, shiny or not', async () => {
+  const two = eyesOn(screen([{ y: 150, h: 500 }, { y: 800, h: 500, gold: false }]));
+  const near = (v, to) => Math.abs(v - to) < 0.03;
+  for (const y of [400 / H, 1050 / H]) {
+    const pick = await her.aim(two, { x: 0.52, y: y + 0.01 }, { want });
+    assert.ok(near(pick.thing.x + pick.thing.w / 2, 0.5) && near(pick.thing.y + pick.thing.h / 2, y), 'the disc under the finger');
+  }
+  const salad = eyesOn(screen([{ y: 400, h: 500, salad: true }]));
+  assert.ok((await her.aim(salad, { x: 0.5, y: 650 / H }, { hungry: true, want })).eat, 'hungry, she eats what you point at');
+  assert.ok((await her.aim(salad, { x: 0.5, y: 650 / H }, { want })).thing, 'fed, she carries it off');
+});
+
 const oneGold = eyesOn(screen([{ y: 300, h: 500 }]));
 
 test('photos are found on a feed, and text is not taken for one', () => {

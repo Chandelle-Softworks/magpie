@@ -78,3 +78,9 @@ test('a look survives being packed', () => {
   assert.equal(back.s, 3);
   assert.ok(back.v.reduce((m, x, i) => m + x * l.v[i], 0) > 0.999);
 });
+
+test('however often she is told off, the very shiniest things still tempt her', () => {
+  const want = T.judge(told(T.fresh(), 8, 'dropped', 1));
+  assert.ok(want(look(1, 5, 50)) < 0.5);
+  assert.ok(want(look(1, 10, 50)) > 0.5);
+});

@@ -19,6 +19,7 @@ import android.util.Base64;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -52,6 +53,8 @@ public class MainActivity extends Activity {
     static volatile MainActivity front;
     /** The latest live activity, so an install started here still hears back under Android's prompt. */
     static volatile MainActivity current;
+    static final String EXTRA_EDIT = "edit";
+
     /** Set while a picker or permission screen opened from here covers the activity. */
     private volatile boolean awaitingResult;
     private volatile Release update;
@@ -61,6 +64,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
     private String pendingSharedImageDataUrl;
+    private String pendingEdit;
     private String pendingCloudInitialJson;
     private String pendingCloudProviderHint;
     private OneDrive oneDrive;
@@ -89,10 +93,20 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new MagpieBridge(), "MagpieAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
+            /** The perched magpie shares this process, and may have had to end it. */
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                pageLoaded = false;
+                if (front == MainActivity.this) recreate();
+                else finish();
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
                 deliverPendingSharedImage();
+                deliverEdit();
                 deliverSignInResult();
                 showUpdate();
             }
@@ -228,6 +242,13 @@ public class MainActivity extends Activity {
             finishOneDriveSignIn(link.toString());
             return;
         }
+        String edit = intent.getStringExtra(EXTRA_EDIT);
+        if (edit != null) {
+            intent.removeExtra(EXTRA_EDIT);
+            pendingEdit = edit;
+            deliverEdit();
+            return;
+        }
         if (Intent.ACTION_SEND.equals(intent.getAction()) && intent.getType() != null && intent.getType().startsWith("image/")) {
             Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (uri != null) {
@@ -238,6 +259,14 @@ public class MainActivity extends Activity {
                 }
             }
         }
+    }
+
+    /** Something the perched magpie brought home, to be cut out again. */
+    private void deliverEdit() {
+        if (!pageLoaded || pendingEdit == null) return;
+        String id = pendingEdit;
+        pendingEdit = null;
+        webView.evaluateJavascript("window.MagpieRecut && window.MagpieRecut(" + JSONObject.quote(id) + ");", null);
     }
 
     private void deliverPendingSharedImage() {
@@ -645,6 +674,12 @@ public class MainActivity extends Activity {
         public void setPerchAuto(boolean on) {
             PerchService.setAuto(MainActivity.this, on);
         }
+
+        @JavascriptInterface
+        public void setSounds(boolean on) { Voice.setOn(MainActivity.this, on); }
+
+        @JavascriptInterface
+        public boolean phoneIsQuiet() { return Voice.phoneIsQuiet(MainActivity.this); }
 
         @JavascriptInterface
         public void haptic(String kind) {

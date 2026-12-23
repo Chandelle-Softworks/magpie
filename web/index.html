@@ -104,6 +104,14 @@
           <span>Build</span>
         </button>
 
+        <!-- Android app only: sends her out over other apps, and calls her back -->
+        <button id="btn-nest-perch" class="build-btn right hidden" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 10c4-4 8-3 10 4 2-7 6-8 10-4"/>
+          </svg>
+          <span id="nest-perch-label">Send her out</span>
+        </button>
+
         <!-- She holds on to whichever find or nest piece was touched last. Swing her round to turn it.
              wings.js draws her; this is the part of her a finger can take hold of. -->
         <svg id="turn-hint" class="turn-hint hidden" aria-hidden="true"><path></path></svg>
@@ -114,26 +122,17 @@
           <img src="icons/magpie-perched.svg" alt="Magpie watching over the nest" />
         </button>
 
-        <!-- Shown when she is hungry -->
-        <button id="btn-treat" class="treat-btn hidden" type="button">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M12 9c1-3 3-5 6-5" fill="none" stroke="#8FBF6B" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="8.5" cy="14.5" r="5" fill="#D8433F"/><circle cx="15.8" cy="15" r="4.6" fill="#B92F3A"/>
-            <circle cx="7" cy="13" r="1.2" fill="#fff" opacity="0.7"/>
-          </svg>
-          <span>Feed</span>
-        </button>
-
         <!-- Empty State -->
         <div id="empty-state" class="empty-state">
           <div class="mascot-hero">
-            <img src="icons/magpie-perched.svg" alt="Magpie holding a gleaming brass key" class="mascot-hero-img" />
+            <img id="empty-magpie" src="icons/magpie-key.svg" alt="Magpie holding a brass key" class="mascot-hero-img" />
+            <div id="empty-branch" class="empty-branch" aria-hidden="true"></div>
           </div>
           <h1 class="empty-quote serif-title">Nothing shiny. Tragic.</h1>
-          <p class="empty-sub">Point at something shiny, drop a photo, or raid the Shiny Test bench.</p>
+          <p class="empty-sub">Point at something shiny, drop a photo, or raid the Magpie Trinket Hoard.</p>
           <div class="empty-actions">
             <button id="btn-empty-steal" class="btn-gold" type="button">Steal something shiny</button>
-            <button id="btn-empty-seed" class="btn-ghost" type="button">Try the Shiny Test bench</button>
+            <button id="btn-empty-hoard" class="btn-ghost" type="button">Raid the Trinket Hoard</button>
           </div>
         </div>
       </div>
@@ -162,11 +161,11 @@
         </span>
       </button>
 
-      <button id="btn-test-bench" class="dock-side-btn" type="button" aria-label="Open Shiny Test bench">
+      <button id="btn-hoard" class="dock-side-btn" type="button" aria-label="Open the Magpie Trinket Hoard">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7Z"/>
         </svg>
-        <span>Shiny Test</span>
+        <span>Trinket Hoard</span>
       </button>
     </footer>
 
@@ -202,6 +201,7 @@
               <video id="camera-video" autoplay playsinline muted class="hidden"></video>
               <canvas id="source-canvas" class="source-canvas"></canvas>
               <canvas id="preview-canvas" class="preview-canvas" aria-hidden="true"></canvas>
+              <div id="stage-hint" class="stage-hint serif-title hidden">No camera here. Pick a photo.</div>
               <svg id="aim-trail" class="aim-trail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline id="aim-trail-line" points=""></polyline></svg>
               <div id="reticle" class="reticle" style="left:50%;top:50%">
                 <span class="corner tl"></span><span class="corner tr"></span>
@@ -221,17 +221,6 @@
                 <div id="loupe-name" class="loupe-name">Tarnished Brass</div>
               </div>
             </div>
-          </div>
-
-          <div id="bench-strip" class="bench-strip">
-            <span class="bench-label">Shiny Test:</span>
-            <button class="bench-chip" data-scene="brass-key" type="button">Brass Key</button>
-            <button class="bench-chip" data-scene="chrome-watch" type="button">Pocket Watch</button>
-            <button class="bench-chip" data-scene="black-button" type="button">Black Button</button>
-            <button class="bench-chip" data-scene="sea-glass" type="button">Sea Glass</button>
-            <button class="bench-chip" data-scene="wax-seal" type="button">Wax Seal</button>
-            <button class="bench-chip" data-scene="foil-star" type="button">Foil Star</button>
-            <button class="bench-chip" data-scene="bodoni-type" type="button">Bodoni Font</button>
           </div>
 
           <div class="studio-footer">
@@ -317,6 +306,17 @@
       </div>
     </div>
 
+    <!-- Magpie Trinket Hoard: odds and ends to add to the nest -->
+    <div id="hoard-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Magpie Trinket Hoard">
+      <div class="sheet compact">
+        <div class="sheet-handle"></div>
+        <h2 class="serif-title sheet-title">Magpie Trinket Hoard</h2>
+        <div id="hoard-list" class="hoard-list"></div>
+        <div class="muted-small">She may change her mind about these. Never about your own things.</div>
+        <button id="btn-hoard-close" class="pill-btn ghost full" type="button">Close</button>
+      </div>
+    </div>
+
     <!-- Nests Switcher Modal -->
     <div id="nests-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Nests">
       <div class="sheet compact">
@@ -339,7 +339,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.12.0 · On-device + Cloud Backup</div>
+            <div class="muted-small">Ooh, Shiny · v0.16.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 
@@ -377,27 +377,29 @@
           </div>
         </div>
 
-        <div class="cloud-card">
+        <div id="perch-out" class="cloud-card hidden">
           <div class="cloud-card-head">
-            <span class="serif-title">Your magpie</span>
+            <span class="serif-title"><img class="card-bird" src="icons/magpie-key.svg" alt="" />Your magpie</span>
             <span id="perch-hunger" class="muted-small">Fed. She’s listening.</span>
           </div>
-          <div id="perch-out" class="hidden">
             <p class="cloud-hint">
-              Send her out and she perches over your other apps. Tap her to grab the shiniest thing on screen. Tap her again while she’s carrying it and she drops it. She has to see your screen to do this, so Android asks each time: pick the entire screen, or just one app. She looks on this phone only, and saves only what she brings home.
+              Send her out and she perches over your other apps. Tap her, then tap what you want, or wait and she picks the shiniest thing herself. While she’s carrying something, tap her to keep it, drop it, swap it or edit it. Tap her with food on screen and she eats. She only learns what you like while she’s fed, and hungry she fetches back what you fling out. She has to see your screen to do this, so Android asks each time: pick the entire screen, or just one app. She looks on this phone only, and saves only what she brings home.
             </p>
             <label class="toggle-row">
               <span>Swoop by herself while you scroll</span>
               <input id="toggle-perch-auto" type="checkbox" checked />
             </label>
             <button id="btn-perch" class="btn-gold full" type="button">Send her out</button>
-          </div>
-          <button id="btn-perch-feed" class="pill-btn ghost full" type="button">Feed her</button>
         </div>
 
         <label class="toggle-row">
           <span>Less motion (gentle fade instead of swoop)</span>
           <input id="toggle-reduce-motion" type="checkbox" />
+        </label>
+
+        <label class="toggle-row">
+          <span>Magpie sounds (calls, wings and twigs)</span>
+          <input id="toggle-sounds" type="checkbox" checked />
         </label>
 
         <div class="settings-buttons">
@@ -413,6 +415,9 @@
     <!-- The magpie carrying a find to the nest, and finds flung out of it -->
     <div id="flight-layer" class="flight-layer" aria-hidden="true"></div>
 
+    <!-- The 3D magpie -->
+    <div id="magpie-layer" class="magpie-layer" aria-hidden="true"></div>
+
     <!-- Toast Bar -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite">
       <span id="toast-text" class="serif-toast">Stashed.</span>
@@ -422,12 +427,18 @@
 
   <script src="oklab.js"></script>
   <script src="cutter.js"></script>
+  <script src="hoard.js"></script>
   <script src="taste.js"></script>
   <script src="storage.js"></script>
   <script src="cloud.js"></script>
   <script src="flight.js"></script>
   <script src="nest.js"></script>
   <script src="wings.js"></script>
+  <script src="bird/three.min.js"></script>
+  <script src="bird/model.js"></script>
+  <script src="bird/magpie3d.js"></script>
+  <script src="nestbird.js"></script>
+  <script src="sounds.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -150,7 +150,7 @@ html, body {
 .building .nest-piece { pointer-events: auto; }
 .building .nest-item { pointer-events: none; opacity: 0.22; }
 .building .nest-watcher { pointer-events: none; }
-.building #btn-build, .building .empty-state, .building .layer-bar, .building .bottom-dock,
+.building .build-btn, .building .empty-state, .building .layer-bar, .building .bottom-dock,
 .building .brand-lockup, .building .top-actions, .building .glint-bar { display: none; }
 
 .build-btn {
@@ -159,6 +159,7 @@ html, body {
   border: 1px solid var(--border); background: rgba(21, 34, 59, 0.9); color: var(--cream);
   font-family: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; backdrop-filter: blur(10px);
 }
+.build-btn.right { left: auto; right: 14px; }
 .build-btn:active { transform: scale(0.94); }
 .build-bar { flex: 1; display: flex; align-items: center; justify-content: space-between; height: 40px; }
 .build-bar .btn-gold { padding: 9px 22px; font-size: 0.86rem; box-shadow: none; }
@@ -189,14 +190,15 @@ html, body {
 }
 .turn-knob:active { cursor: grabbing; }
 .turn-knob:focus-visible { outline: 2px solid var(--gold); }
-.turn-hint { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 99999; pointer-events: none; animation: fadeIn 0.3s ease; }
+.turn-hint { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 99999; pointer-events: none; animation: fadeIn 0.3s ease 0.25s both; }
 .turn-hint path {
   fill: none; stroke: var(--gold-bright); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
   filter: drop-shadow(0 1px 2px rgba(7, 12, 23, 0.9));
 }
 
 /* The magpie lending a hand. Her beak tip is the point she is placed by. */
-.helper { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; filter: drop-shadow(0 10px 10px rgba(0, 0, 0, 0.45)); }
+.helper { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; filter: drop-shadow(0 10px 10px rgba(0, 0, 0, 0.45)); transition: opacity 0.14s ease; animation: fadeIn 0.1s ease; }
+.helper.landing { opacity: 0; }
 .helper-turn {
   position: absolute; left: calc(-1 * var(--bx)); top: calc(-1 * var(--by)); width: var(--w); height: var(--h);
   transform-origin: var(--bx) var(--by); transition: transform 0.16s ease-in-out;
@@ -217,9 +219,10 @@ html, body {
 .nest-watcher img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .nest-watcher:hover { transform: translateY(-2px) rotate(-3deg) scale(1.05); opacity: 1; }
 .nest-watcher.poked { animation: watcherTilt 0.42s var(--ease-bounce); }
-.nest-watcher.away { visibility: hidden; animation: none; }
 .nest-watcher.landed { animation: watcherLand 0.42s var(--ease-spring); }
 .nest-watcher.landed.poked { animation: watcherTilt 0.42s var(--ease-bounce); }
+/* She and the flying one fade into each other, on the way out and on the way back */
+.nest-watcher.away, .nest-watcher.away.landed { opacity: 0; pointer-events: none; animation: none; transition: opacity 0.14s ease; }
 @keyframes watcherLand {
   0% { transform: translateY(-5px) scale(1.06, 0.95); }
   45% { transform: translateY(2px) scale(1.03, 0.94); }
@@ -228,14 +231,20 @@ html, body {
 @keyframes watcherPerch { from { opacity: 0; transform: translate(24px, -18px) scale(0.8); } to { opacity: 0.92; transform: translate(0, 0) scale(1); } }
 @keyframes watcherTilt { 0% { transform: rotate(0deg); } 40% { transform: rotate(-12deg) scale(1.08); } 100% { transform: rotate(0deg) scale(1); } }
 
-.treat-btn {
-  position: absolute; top: 94px; right: 12px; z-index: 20;
-  display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px 8px 10px; border-radius: 999px;
-  border: 1px solid var(--gold); background: rgba(21, 34, 59, 0.92); color: var(--cream);
-  font-family: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer;
-}
-.treat-btn:active { transform: scale(0.94); }
-.building .treat-btn { display: none; }
+/* The 3D magpie. Over the nest and the dock, and over a sheet only while she stands on it. */
+.magpie-layer { position: fixed; inset: 0; z-index: 61; overflow: hidden; pointer-events: none; }
+.magpie-layer.above { z-index: 125; }
+.magpie-layer .loot-chip { filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.45)); }
+.magpie-layer > img { max-width: 88px; max-height: 88px; object-fit: contain; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.45)); }
+.her-key svg { display: block; width: auto; transition: height 0.4s ease; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5)); }
+/* Only the part a finger can poke is left of the drawn one */
+.bird3d .nest-watcher { left: -200px; top: 0; right: auto; width: 96px; height: 96px; margin: -48px 0 0 -48px; animation: none; transform: none; filter: none; }
+.bird3d .nest-watcher img, .bird3d .bird-carrier, .bird3d .card-bird { display: none; }
+.bird3d .mascot-hero { animation: none; filter: none; }
+.bird3d .mascot-hero-img { visibility: hidden; }
+.empty-branch { display: none; }
+.bird3d .empty-branch { display: block; position: absolute; left: 50%; bottom: 4px; width: 250px; transform: translateX(-50%); }
+.empty-branch svg { display: block; width: 100%; height: auto; }
 
 /* Empty State */
 .empty-state {
@@ -284,18 +293,6 @@ html, body {
   55% { opacity: 1; }
   100% { opacity: 1; filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.5)); }
 }
-.nest-item.discarding {
-  pointer-events: none;
-  z-index: 980 !important;
-  animation: itemTossedOut 0.85s cubic-bezier(0.32, 0, 0.67, 0) forwards;
-}
-@keyframes itemTossedOut {
-  0% { opacity: 1; }
-  28% { opacity: 1; transform: translate(-50%, -78%) rotate(-16deg) scale(1.06); }
-  55% { opacity: 0.95; transform: translate(-10%, -125%) rotate(12deg) scale(0.92); }
-  100% { opacity: 0; transform: translate(115%, -260%) rotate(62deg) scale(0.45); }
-}
-
 .nest-item.dimmed { opacity: 0.15; filter: grayscale(0.75) blur(0.7px); pointer-events: none; }
 .nest-item.glinting {
   filter: drop-shadow(0 0 14px rgba(244, 196, 48, 0.82)) drop-shadow(0 10px 18px rgba(0, 0, 0, 0.55));
@@ -463,18 +460,16 @@ html, body {
 
 /* Drop-off flight and flung finds: above the nest and the dock, below open sheets */
 .flight-layer { position: fixed; inset: 0; z-index: 60; overflow: hidden; pointer-events: none; }
-.flyer { position: absolute; left: 0; top: 0; will-change: transform; filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.5)); }
-.flyer-turn { width: 100%; height: 100%; }
-.flyer-bird { display: block; width: 100%; height: 100%; animation: wingBeat 0.17s ease-in-out infinite alternate; }
-.flyer-loot {
-  position: absolute; width: 88px; height: 88px; margin-left: -44px;
+.helper-loot {
+  --size: 65px; /* 88 at the scale she carries at */
+  position: absolute; left: 0; top: 0; width: var(--size); height: var(--size); margin-left: calc(var(--size) / -2);
   display: flex; align-items: flex-start; justify-content: center;
-  transform-origin: 50% 0; animation: beakSwing 0.42s ease-in-out infinite alternate;
+  transform-origin: 50% 0; animation: beakSwing 0.42s ease-in-out infinite alternate, lootUp 0.2s ease-out;
 }
-.flyer-loot img { max-width: 88px; max-height: 88px; object-fit: contain; }
-.flyer-chip { width: 62px; height: 74px; border-radius: 6px; background: var(--cream-sticker); padding: 5px; }
-.flyer-chip span { display: block; height: 46px; border-radius: 4px; }
-@keyframes wingBeat { from { transform: translateY(-3px) scaleY(1.05); } to { transform: translateY(4px) scaleY(0.84); } }
+.helper-loot > img { width: auto; height: auto; max-width: var(--size); max-height: var(--size); object-fit: contain; animation: none; }
+.loot-chip { width: 46px; height: 55px; border-radius: 5px; background: var(--cream-sticker); padding: 4px; }
+.loot-chip span { display: block; height: 34px; border-radius: 3px; }
+@keyframes lootUp { from { opacity: 0; scale: 0.3; } }
 @keyframes beakSwing { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
 
 .bird-speech {
@@ -618,16 +613,17 @@ html, body {
 .loupe-swatch { width: 30px; height: 30px; border-radius: 8px; border: 1.5px solid #fff; transition: background 0.12s ease; }
 .loupe-name { font-size: 0.72rem; color: var(--muted); font-family: var(--font-serif); }
 
-.bench-strip {
-  display: flex; align-items: center; gap: 7px; padding: 9px 12px; overflow-x: auto;
-  background: rgba(15, 25, 45, 0.95); border-top: 1px solid var(--border); scrollbar-width: none;
+.stage-hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+.stage-hint.hidden { display: none; }
+
+.hoard-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.hoard-trinket {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px 8px;
+  background: rgba(28, 45, 77, 0.6); color: var(--cream); border: 1px solid var(--border); border-radius: 14px;
+  font-size: 0.72rem; cursor: pointer;
 }
-.bench-label { font-size: 0.72rem; color: var(--gold); font-weight: 700; white-space: nowrap; }
-.bench-chip {
-  background: rgba(28, 45, 77, 0.85); color: var(--cream); border: 1px solid var(--border);
-  border-radius: 999px; padding: 5px 11px; font-size: 0.76rem; white-space: nowrap; cursor: pointer;
-}
-.bench-chip.active { border-color: var(--gold); color: var(--gold); }
+.hoard-trinket:active { border-color: var(--gold); }
+.hoard-trinket canvas { width: 100%; max-width: 76px; aspect-ratio: 1; }
 
 .refine-banner {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
@@ -739,6 +735,7 @@ html, body {
   padding: 13px; border-radius: 16px;
   background: rgba(8, 14, 27, 0.62); border: 1px solid rgba(244, 196, 48, 0.24);
 }
+.card-bird { height: 34px; margin-right: 8px; vertical-align: middle; }
 .cloud-card-head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
 }
