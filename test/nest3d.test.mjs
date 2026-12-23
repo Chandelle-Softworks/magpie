@@ -98,3 +98,65 @@ test('seen from straight above nothing moves', () => {
   near(view.project(20, 600, 40).x, 20, 1e-9); near(view.project(20, 600, 40).y, 600, 1e-9);
   near(view.find(20, 600).y, 600, 1e-9);
 });
+
+test('a clipped picture loses the shadow saved round it and keeps its shape and colours', () => {
+  const w = 80, h = 80, data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const from = Math.hypot(x - 40, y - 40), i = (y * w + x) * 4;
+    if (from < 25) data.set([200, 40, 30, 255], i); else if (from < 36) data.set([0, 0, 0, 130], i);
+  }
+  const out = Depth.clean({ data, width: w, height: h }).data, at = (x, y) => [...out.slice((y * w + x) * 4, (y * w + x) * 4 + 4)];
+  assert.ok(at(40, 40)[3] > 250);
+  assert.ok(at(40, 40 + 30)[3] < 90, 'the shadow is gone');
+  assert.ok(at(40, 40 + 23)[3] > 128 && at(40, 40 + 27)[3] < 128, 'the edge is where it was');
+  assert.ok(at(40, 40 + 27)[0] > 180, 'its colour runs on past the edge');
+  // A photo that fills its whole picture stays whole, but for its very corners
+  const photo = Depth.clean({ data: new Uint8ClampedArray(40 * 40 * 4).fill(255), width: 40, height: 40 }).data;
+  assert.ok(photo.filter((v, i) => i % 4 === 3 && v < 128).length <= 12);
+});
+
+// A flat floor with a ridge across it
+function floorWithRidge() {
+  const field = Solid.heightField(400, 400);
+  for (let y = -40; y < 440; y += 2) for (let x = -40; x < 440; x += 2) field.put(x, y, Math.abs(x - 200) < 10 ? 30 : 0);
+  return field;
+}
+const lying = (size) => ({ px: 200, py: 200, angle: 0, scale: 1, width: size, height: size, inside: () => true });
+
+test('a small find lies stiff on what sticks up, a big one hangs over it', () => {
+  const chip = Solid.layDown(floorWithRidge(), lying(110)), paper = Solid.layDown(floorWithRidge(), lying(260));
+  assert.equal(chip.paper, 0);
+  assert.equal(paper.paper, 1);
+  assert.ok(chip.z.every((z) => z > 26 && z < 36), `the chip rests on the ridge: ${[...chip.z]}`);
+  const middle = paper.centre, edge = paper.z[(paper.ny >> 1) * (paper.nx + 1)];
+  assert.ok(middle > 28 && middle < 36);
+  assert.ok(edge < 12, `the paper comes down beside it: ${edge}`);
+  assert.ok(paper.z.every((z) => z > -1.5), 'and stays above the floor');
+  for (const sheet of [chip, paper]) {
+    const { points, index } = Solid.sheetMesh(sheet);
+    assert.ok(points.every(Number.isFinite) && index.every((i) => i < points.length / 9));
+  }
+});
+
+test('a find lies on the one before it, and is worked out again only if something under it has changed', () => {
+  const field = floorWithRidge(), under = lying(110), first = Solid.layDown(field, under);
+  assert.equal(Solid.layDown(field, under, first), first);
+  field.now = 0; Solid.coverWith(field, first, under.inside);
+  const second = Solid.layDown(field, under, first);
+  assert.notEqual(second, first);
+  assert.ok(second.centre > first.centre + 2);
+});
+
+test('the near rim hides what lies behind it until the nest is turned', () => {
+  const width = 390, height = 660, rim = Nest.rimShape(width, height), field = Solid.heightField(width, height);
+  for (const patch of finish(Solid.buildNest(Nest, width, height, 5)).patches) field.add(patch);
+  const spot = Nest.rimPoint(rim, Math.PI / 2, -rim.thickness * 0.9), find = { px: spot.x, py: spot.y, angle: 0, scale: 1, width: 14, height: 14, inside: () => true };
+  const sheet = Solid.layDown(field, find);
+  field.now = 0; Solid.coverWith(field, sheet, find.inside);
+  const seen = (yaw, x = spot.x, y = spot.y, z = sheet.centre + 2) => { const view = Solid.viewOf({ width, height, page: 690, yaw, rim }), p = view.project(x, y, z); return field.sight(view, p.x, p.y); };
+  assert.equal(seen(Math.PI).who, 0, 'in sight from the far side');
+  // Something on the floor right behind the rim, looked at over it
+  const deep = Nest.rimPoint(rim, Math.PI / 2, -rim.thickness * 0.5);
+  assert.equal(seen(0, deep.x, deep.y, 0).who, -1, 'the rim is in the way');
+  assert.equal(field.sight(Solid.viewOf({ width, height, page: 690, rim }), 5, 5), null, 'past the nest there is nothing');
+});
