@@ -50,6 +50,9 @@
     knobTimer: null,
     // Too hungry to do as she is told: she ignores advice and fetches back what was flung out
     hungry: false,
+    // Something has been in a nest here before. Until then this is the first setup, the one time she
+    // stands in the empty nest with the key.
+    movedIn: false,
 
     // Studio state
     studioMode: 'object',
@@ -593,6 +596,8 @@
     }
 
     const empty = state.finds.length === 0;
+    if (!empty) moveIn();
+    else showEmptyMagpie();
     $('empty-state').classList.toggle('hidden', !empty || state.isGridView);
     $('nest-watcher').classList.toggle('hidden', empty || state.isGridView);
 
@@ -618,6 +623,20 @@
       drawNest();
     }
     placeKnob();
+  }
+
+  function moveIn() {
+    if (state.movedIn) return;
+    state.movedIn = true;
+    MagpieStore.setSetting('movedIn', true);
+  }
+
+  function showEmptyMagpie() {
+    const img = $('empty-magpie');
+    const src = state.movedIn ? 'icons/magpie-perched.svg' : 'icons/magpie-key.svg';
+    if (img.getAttribute('src') === src) return;
+    img.src = src;
+    img.alt = state.movedIn ? 'Magpie standing in the empty nest' : 'Magpie holding a brass key';
   }
 
   function renderNestCanvas(items, hasSearch, scores) {
@@ -2520,6 +2539,9 @@
     MagpieStore.setSetting('activeNest', state.activeNestId);
     state.finds = await MagpieStore.getFindsByNest(state.activeNestId);
     state.maxZ = state.finds.reduce((m, f) => Math.max(m, f.zIndex || 10), 10);
+    state.movedIn = await MagpieStore.getSetting('movedIn', false);
+    // Nests from before this was kept track of
+    if (!state.movedIn && ((await MagpieStore.getAllFinds()).length || (await MagpieStore.getFlung()).length)) moveIn();
     const savedRM = await MagpieStore.getSetting('reduceMotion', null);
     if (savedRM !== null) state.reduceMotion = Boolean(savedRM);
     document.body.classList.toggle('reduce-motion', state.reduceMotion);
