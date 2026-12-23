@@ -118,7 +118,7 @@ const Bird = (() => {
     return g;
   }
   const NECK = {
-    uNeckP: { value: V(0, .13, .62) }, uNeckA: { value: new THREE.Vector4(1, 0, 0, 0) }, uReach: { value: 0 }, uJaw: { value: 0 }, uPuff: { value: 0 }, uBlink: { value: 0 }
+    uNeckP: { value: V(0, .13, .62) }, uNeckA: { value: new THREE.Vector4(1, 0, 0, 0) }, uReach: { value: 0 }, uJaw: { value: 0 }, uPuff: { value: 0 }, uBlink: { value: 0 }, uFold: { value: 0 }
   };
   const NECK_GLSL = /* glsl */`
     uniform vec3 uNeckP;uniform vec4 uNeckA;uniform float uReach,uJaw,uPuff;
@@ -150,7 +150,7 @@ const Bird = (() => {
       vec4 W=modelMatrix*vec4(p,1.);vW=W.xyz;gl_Position=projectionMatrix*viewMatrix*W;}`;
 
   const FEATHER_FS = /* glsl */`
-    varying vec2 vF;varying vec3 vN,vW,vB,vD;varying vec4 vP;
+    varying vec2 vF;varying vec3 vN,vW,vB,vD;varying vec4 vP;uniform float uFold;
     void main(){
       if(uPass>.5){gl_FragColor=vec4(1.);return;}
       float x=vF.x,z=vF.y,kind=vP.x,seed=vP.w;
@@ -168,9 +168,9 @@ const Bird = (() => {
         float wob=.03*sin(z*40.+seed*20.)+.02*sin(z*90.+seed*7.);
         float m=smoothstep(.17,.23,z+wob)*(1.-smoothstep(.70,.75,z+.10*x*x+wob*.6));
         m*=1.-smoothstep(.50,.62,x+wob*2.);m*=smoothstep(-.97,-.88,x);
-        white*=m;dark=mix(dark,vec3(.03,.027,.028),.7);gloss=mix(.35,1.,1.-smoothstep(.3,.7,z));
+        white*=m*(1.-.92*uFold);dark=mix(dark,vec3(.03,.027,.028),.7);gloss=mix(.35,1.,1.-smoothstep(.3,.7,z));
       }else if(kind>2.5){h=mix(vP.y,.36,smoothstep(0.,.3,z));h=mix(h,.60,smoothstep(.42,.72,z));h=mix(h,.86,smoothstep(.78,.96,z));gloss=1.25;}
-      else if(kind>1.5){h+=.10*z-.05*x;}
+      else if(kind>1.5){h+=.10*z-.05*x;h=mix(h,.60+.05*z,uFold*.8);gloss=mix(1.,.34,uFold);}   // closed, a deep blue panel
       vec3 cream=vec3(.86,.83,.75)*(.93+.07*rib)*(kind<.5?mix(.80,1.,smoothstep(.1,.7,z)):1.);
       vec3 alb=mix(dark,cream,white);
       // shaft and worn edges
@@ -479,7 +479,7 @@ const Bird = (() => {
     function setRoot(pos, quat, scale = 1) { root.matrix.compose(pos, quat, a.set(scale, scale, scale)); root.matrixWorldNeedsUpdate = true; }
 
     function pose(P) {
-      const k = neckOf(P); NECK.uNeckA.value.set(...k); NECK.uReach.value = P.reach; NECK.uJaw.value = P.jaw; NECK.uPuff.value = P.puff; NECK.uBlink.value = P.blink || 0;
+      const k = neckOf(P); NECK.uNeckA.value.set(...k); NECK.uReach.value = P.reach; NECK.uJaw.value = P.jaw; NECK.uPuff.value = P.puff; NECK.uBlink.value = P.blink || 0; NECK.uFold.value = sstep(.5, 1, P.fold);
       limb = 0; wing(0, P, 0); wing(1, P, WING.length); leg(0, P); leg(1, P);
       TAIL.forEach((f, i) => {
         const e = (WING.length * 2 + i) * 4, an = f.k * lerp(.05, .62, P.tailSpread) + P.tailYaw, tp = P.tailPitch;

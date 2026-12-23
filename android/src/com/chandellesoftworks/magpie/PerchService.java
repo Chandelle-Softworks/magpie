@@ -130,6 +130,7 @@ public class PerchService extends Service {
     private boolean sharedInView = true;  // false when only one app is shared and another is open
     private int retries;
     private volatile TextView bubble;
+    private Voice voice;
     private ValueAnimator pondering;
     private int turn;                     // which look this is; answers to an older one are ignored
     private View aiming;                  // over the whole screen while you may point at something
@@ -204,6 +205,7 @@ public class PerchService extends Service {
         nestOpen = MainActivity.front != null;
         windows = getSystemService(WindowManager.class);
         dp = getResources().getDisplayMetrics().density;
+        voice = new Voice(this);
         captureThread = new HandlerThread("magpie-eyes");
         captureThread.start();
         capture = new Handler(captureThread.getLooper());
@@ -253,6 +255,7 @@ public class PerchService extends Service {
             p.stop();
         }
         captureThread.quitSafely();
+        voice.release();
         if (pondering != null) pondering.cancel();
         if (bubble != null) windows.removeView(bubble);
         if (aiming != null) windows.removeView(aiming);
@@ -335,6 +338,7 @@ public class PerchService extends Service {
         p.x = Math.round(x < screenW / 2f ? homeX() + 40 * dp : homeX() - 40 * dp - w);
         p.y = Math.round(homeY() - h / 2f);
         windows.addView(bubble, p);
+        voice.call();
         main.postDelayed(hush, BUBBLE_MS + 40L * text.length());
     }
 

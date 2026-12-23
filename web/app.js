@@ -2422,6 +2422,7 @@
 
     $('btn-settings').addEventListener('click', () => {
       $('toggle-reduce-motion').checked = state.reduceMotion;
+      $('toggle-sounds').checked = MagpieSounds.isOn();
       refreshCloudUI();
       refreshPerchUI();
       $('settings-modal').classList.remove('hidden');
@@ -2450,6 +2451,10 @@
     });
     setInterval(async () => { if (!document.hidden) { await checkHunger(); await fetchFlungBack(); } }, FETCH_EVERY_MS);
     $('btn-settings-close').addEventListener('click', () => $('settings-modal').classList.add('hidden'));
+    $('toggle-sounds').addEventListener('change', async (e) => {
+      MagpieSounds.setOn(e.target.checked);
+      await MagpieStore.setSetting('sounds', e.target.checked);
+    });
     $('toggle-reduce-motion').addEventListener('change', async (e) => {
       state.reduceMotion = e.target.checked; document.body.classList.toggle('reduce-motion', state.reduceMotion);
       await MagpieStore.setSetting('reduceMotion', state.reduceMotion);
@@ -2590,6 +2595,7 @@
     state.movedIn = await MagpieStore.getSetting('movedIn', false);
     // Nests from before this was kept track of
     if (!state.movedIn && ((await MagpieStore.getAllFinds()).length || (await MagpieStore.getFlung()).length)) moveIn();
+    MagpieSounds.setOn(await MagpieStore.getSetting('sounds', true));
     const savedRM = await MagpieStore.getSetting('reduceMotion', null);
     if (savedRM !== null) state.reduceMotion = Boolean(savedRM);
     document.body.classList.toggle('reduce-motion', state.reduceMotion);
