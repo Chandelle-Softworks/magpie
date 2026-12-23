@@ -367,14 +367,14 @@
   if (wings.solid) $('empty-branch').append(pieceLook('branch', 11));
 
   // ---- One viewpoint for the nest, what lies in it, and her ----
-  // Seen at a slant a nest looks shorter than it is, so on a tall screen it is made a little longer
-  const LONGER = 1.15;
+  // Seen at a slant a nest looks shorter than it is, so on a tall screen it is made a little longer, but not so long that it turns small side on
+  const LONGER = 1.15, LONGEST = 1.85;
   let nestTurn = 0, viewed = null;      // how far the nest has been turned, in radians
   function nestView() {
     // The page doesn't change size while the nest is being turned, and asking would hold every frame up
     if (viewed && spin.moving && viewed.solid && viewed.yaw === nestTurn) return viewed;
     const canvas = $('nest-canvas'), width = canvas.clientWidth || viewed?.width || window.innerWidth, page = canvas.clientHeight || viewed?.page || window.innerHeight - 160;
-    const solid = Boolean(nest3d), height = solid && page > width ? page * LONGER : page;
+    const solid = Boolean(nest3d), height = solid && page > width ? Math.min(page * LONGER, width * LONGEST) : page;
     if (!viewed || viewed.width !== width || viewed.page !== page || viewed.yaw !== (solid ? nestTurn : 0) || viewed.solid !== solid) {
       viewed = MagpieNest3D.viewOf(solid ? { width, height, page, yaw: nestTurn, rim: MagpieNest.rimShape(width, height) } : { width, height, tilt: 0 });
       viewed.solid = solid;

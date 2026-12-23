@@ -43,7 +43,7 @@
     const c = cos(yaw), s = sin(yaw), ct = cos(tilt), st = sin(tilt), a = width / 2, b = height / 2, q = 2.4 / 1.4;
     const span = (u, v) => ((a * abs(u)) ** q + (b * abs(v)) ** q) ** (1 / q), high = rim && tilt ? rimHeight(rim) : 0;
     // Turned, it leaves her some room at the sides
-    const zoom = tilt ? min(1, (mix(1.03, 0.9, min(1, 2 * s * s)) * a) / span(c, s), (0.48 * page) / (span(s, c) * ct + (high * st) / 2)) : 1;
+    const zoom = tilt ? min(1, (mix(1.03, 0.95, min(1, 2 * s * s)) * a) / span(c, s), (0.48 * page) / (span(s, c) * ct + (high * st) / 2)) : 1;
     const cx = a, cy = page / 2 + (high * st * zoom) / 2;
     const view = {
       width, height, page, yaw, tilt, zoom, cx, cy, rim, up: st * zoom,
