@@ -14,6 +14,8 @@
   const LEAN = 0.6;         // how far she swings round to keep her body clear of what she holds
   const STIFF = 190;        // spring towards where she is needed
   const HOME_SCALE = 0.68;
+  const LEASH = 230;        // she is pulled no harder than from this far off, so a long flight is a flight and not a blur
+  const LANDING = 150;      // ms for the flying and the perched magpie to change places
 
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -55,10 +57,11 @@
     });
   }
 
-  // The first corner where she fits on screen, or failing that the roomiest
-  function bestCorner(centre, w, h, degrees, scale, box, reach = FULL, room = 44) {
+  // The first corner where she fits on screen, or failing that the roomiest. `held` is the one she already
+  // has hold of, which she keeps if she can.
+  function bestCorner(centre, w, h, degrees, scale, box, reach = FULL, held = -1, room = 44) {
     let best = 0, bestSpill = Infinity;
-    for (let i = 0; i < CORNERS.length; i++) {
+    for (const i of held < 0 ? [0, 1, 2, 3] : [held, 0, 1, 2, 3]) {
       const { body } = pose(centre, corner(centre, w, h, degrees, scale, i, reach));
       const spill = Math.max(0, box.left + room - body.x, body.x - box.right + room, box.top + room - body.y, body.y - box.bottom + room);
       if (spill === 0) return i;
@@ -73,15 +76,53 @@
     return [at + next * seconds, next];
   }
 
+  // 0 up to `from`, 1 past `to`, and gently in between
+  function ramp(v, from, to) {
+    const k = Math.max(0, Math.min(1, (v - from) / (to - from)));
+    return k * k * (3 - 2 * k);
+  }
+
+  // Where she is one moment later. `goal` is where she is wanted now, `was` where that was a moment ago
+  // (null when she has just been given something else to do).
+  // What she has reached she keeps hold of, however fast it goes; what is far off she flies after.
+  function follow(at, goal, was, seconds) {
+    const next = { ...at };
+    const near = was ? 1 - ramp(Math.hypot(was.x - at.x, was.y - at.y), 20, 200) : 0;
+    const dx = was ? (goal.x - was.x) * near : 0, dy = was ? (goal.y - was.y) * near : 0;
+    if (was) {
+      next.x += dx;
+      next.y += dy;
+      next.cx += (dx / seconds - next.cx) * 0.4;
+      next.cy += (dy / seconds - next.cy) * 0.4;
+    } else {
+      // Off to something else at the speed she was being carried along
+      next.vx += Math.max(-1600, Math.min(1600, next.cx));
+      next.vy += Math.max(-1600, Math.min(1600, next.cy));
+      next.cx = next.cy = 0;
+    }
+    const away = Math.hypot(goal.x - next.x, goal.y - next.y);
+    // She comes down onto things from a little above
+    const rise = Math.min(60, away * 0.18) * ramp(away, 24, 120);
+    const pull = Math.min(1, LEASH / (away || 1));
+    const tx = next.x + (goal.x - next.x) * pull, ty = next.y + (goal.y - rise - next.y) * pull;
+    for (let i = 0; i < 2; i++) {
+      [next.x, next.vx] = step(next.x, next.vx, tx, seconds / 2);
+      [next.y, next.vy] = step(next.y, next.vy, ty, seconds / 2);
+    }
+    return next;
+  }
+
   // layer: where she is drawn. perch: the watching magpie she takes off from and lands as.
   function create({ layer, perch, still }) {
-    let el = null, target = null, homing = false, timer = 0, frame = 0, last = 0;
-    const at = { x: 0, y: 0, vx: 0, vy: 0, tilt: 0, scale: HOME_SCALE, flip: false };
+    let el = null, target = null, homing = false, timer = 0, frame = 0, last = 0, landing = 0;
+    let goal = null, was = null, arrive = null, near = 0, flap = null, loot = null;
+    let at = { x: 0, y: 0, vx: 0, vy: 0, cx: 0, cy: 0, tilt: 0, scale: HOME_SCALE, flip: false };
 
+    // Her beak on the perch, facing left as she does there
     const nest = () => {
       const r = perch.getBoundingClientRect();
       return r.width
-        ? { x: r.left + r.width * 0.16, y: r.top + r.height * 0.3, scale: HOME_SCALE }
+        ? { x: r.left + r.width * 0.16, y: r.top + r.height * 0.3, scale: HOME_SCALE, tilt: 0, flip: false }
         : { x: global.innerWidth + WIDTH, y: -HEIGHT, scale: HOME_SCALE };
     };
 
@@ -90,22 +131,43 @@
       el.classList.toggle('flipped', at.flip);
     };
 
-    const land = () => {
+    // Beats harder the faster she goes, and only just enough to hang on when she is there
+    const beat = (speed) => {
+      if (!flap) flap = el.querySelector('img').getAnimations()[0] || null;
+      const rate = 0.6 + 0.8 * ramp(speed, 40, 900);
+      if (flap && Math.abs(flap.playbackRate - rate) > 0.08) flap.updatePlaybackRate(rate);
+    };
+
+    const letGo = () => {
+      if (loot) loot.remove();
+      loot = null;
+    };
+
+    // The perched magpie appears under the flying one, already bobbing from the landing
+    const touchDown = () => {
+      perch.classList.remove('landed', 'poked');
+      void perch.offsetWidth;
+      perch.classList.add('landed');
+      perch.classList.remove('away');
+    };
+
+    const gone = () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
-      frame = 0;
-      target = null;
+      letGo();
+      frame = landing = 0;
+      target = goal = was = arrive = flap = null;
       homing = false;
-      if (!el) return;
       el.remove();
       el = null;
-      perch.classList.remove('away');
     };
 
     const fly = (now) => {
       const seconds = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
       last = now;
-      const to = homing ? nest() : target();
+      if (landing && now - landing > LANDING) { gone(); return; }
+      const wanted = homing ? nest : target;
+      const to = wanted();
       // What she was holding is gone
       if (!to) { home(0); frame = requestAnimationFrame(fly); return; }
       if (still()) {
@@ -115,38 +177,42 @@
         frame = requestAnimationFrame(fly);
         return;
       }
-      const away = Math.hypot(to.x - at.x, to.y - at.y);
-      for (let i = 0; i < 2; i++) {
-        [at.x, at.vx] = step(at.x, at.vx, to.x, seconds / 2);
-        [at.y, at.vy] = step(at.y, at.vy, to.y, seconds / 2);
+      if (wanted !== goal) { goal = wanted; was = null; }
+      if (!landing) {
+        at = follow(at, to, was, seconds);
+        was = { x: to.x, y: to.y };
       }
-      if (to.snug) Object.assign(at, { x: to.x, y: to.y, vx: 0, vy: 0 });
+      const away = Math.hypot(to.x - at.x, to.y - at.y);
       const ease = 1 - Math.exp(-seconds * 14);
-      const travelling = (away > 90 && !to.snug) || to.tilt === undefined;
-      // On the way she looks where she's going; once there she turns to what she's holding
-      if (!travelling) at.flip = to.flip;
-      else if (Math.abs(at.vx) > 60) at.flip = at.vx > 0;
-      const lean = travelling ? Math.max(-16, Math.min(16, at.vx * 0.014)) : to.tilt;
-      at.tilt += (lean - at.tilt) * ease;
+      const vx = at.vx + at.cx;
+      // On the way she looks where she's going; as she gets there she turns to what she's holding
+      const travel = to.tilt === undefined ? 1 : ramp(away, 30, 130);
+      if (travel < 0.6) at.flip = to.flip;
+      else if (Math.abs(vx) > 120) at.flip = vx > 0;
+      const lean = Math.max(-16, Math.min(16, vx * 0.014));
+      at.tilt += (lean * travel + ((to.tilt || 0) + lean * 0.5) * (1 - travel) - at.tilt) * ease;
       at.scale += ((to.scale || 1) - at.scale) * ease;
       draw();
-      if (homing && away < 12) {
-        land();
-        perch.classList.remove('landed', 'poked');
-        void perch.offsetWidth;
-        perch.classList.add('landed');
-        return;
+      beat(Math.hypot(vx, at.vy + at.cy));
+      if (homing && !landing && away < 16) {
+        landing = now;
+        el.classList.add('landing');
+        touchDown();
       }
-      frame = requestAnimationFrame(fly);
+      if (arrive && away < near) { const there = arrive; arrive = null; there(); }
+      if (el) frame = requestAnimationFrame(fly);
     };
 
-    // getTarget runs every frame: { x, y, tilt, flip } for her beak, or null once there is nothing to hold.
-    // linger: go home after this many ms.
-    function help(getTarget, linger = 0) {
+    // getTarget runs every frame: { x, y, tilt, flip, scale } for her beak, or null once there is nothing to
+    // hold. Without a tilt she keeps the look of flying past.
+    // linger: go home after this many ms. arrive: called once she is within `near` px of it.
+    function help(getTarget, opts = {}) {
       clearTimeout(timer);
       const first = getTarget();
       if (!first) return;
       target = getTarget;
+      arrive = opts.arrive || null;
+      near = opts.near || 14;
       homing = false;
       if (!el) {
         el = document.createElement('div');
@@ -156,30 +222,43 @@
         el.style.setProperty('--h', `${HEIGHT}px`);
         el.style.setProperty('--bx', `${BEAK.x}px`);
         el.style.setProperty('--by', `${BEAK.y}px`);
-        Object.assign(at, nest(), { vx: 0, vy: 0, tilt: 0, flip: false });
-        perch.classList.add('away');
+        Object.assign(at, { tilt: 0, flip: false }, nest(), { vx: 0, vy: 0, cx: 0, cy: 0 });
         layer.appendChild(el);
       }
+      landing = 0;
+      el.classList.remove('landing');
+      perch.classList.add('away');
       if (!frame) {
         draw();
         last = performance.now();
         frame = requestAnimationFrame(fly);
       }
-      if (linger) timer = setTimeout(() => home(0), linger);
+      if (opts.linger) timer = setTimeout(() => home(0), opts.linger);
     }
 
     // Waits a moment first, in case the next thing to do comes right behind
     function home(wait = 220) {
-      if (!el) return;
+      if (!el || homing) return;
       clearTimeout(timer);
       if (wait) { timer = setTimeout(() => home(0), wait); return; }
-      if (still()) { land(); return; }
+      if (still()) { gone(); touchDown(); return; }
+      arrive = null;
       homing = true;
       if (!frame) { last = performance.now(); frame = requestAnimationFrame(fly); }
     }
 
-    return { help, home, land, position: () => (el ? { x: at.x, y: at.y } : nest()) };
+    // Something small to carry, hanging from her beak
+    function give(node) {
+      letGo();
+      if (!el) return;
+      loot = document.createElement('div');
+      loot.className = 'helper-loot';
+      loot.appendChild(node);
+      el.appendChild(loot);
+    }
+
+    return { help, home, give, letGo, follows: (getTarget) => Boolean(el) && !homing && target === getTarget, position: () => (el ? { x: at.x, y: at.y } : nest()) };
   }
 
-  global.MagpieWings = { create, pose, corner, bestCorner, cutoutReach, step };
+  global.MagpieWings = { create, pose, corner, bestCorner, cutoutReach, step, follow };
 })(typeof window !== 'undefined' ? window : globalThis);

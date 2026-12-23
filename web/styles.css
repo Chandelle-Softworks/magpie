@@ -189,14 +189,15 @@ html, body {
 }
 .turn-knob:active { cursor: grabbing; }
 .turn-knob:focus-visible { outline: 2px solid var(--gold); }
-.turn-hint { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 99999; pointer-events: none; animation: fadeIn 0.3s ease; }
+.turn-hint { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 99999; pointer-events: none; animation: fadeIn 0.3s ease 0.25s both; }
 .turn-hint path {
   fill: none; stroke: var(--gold-bright); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
   filter: drop-shadow(0 1px 2px rgba(7, 12, 23, 0.9));
 }
 
 /* The magpie lending a hand. Her beak tip is the point she is placed by. */
-.helper { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; filter: drop-shadow(0 10px 10px rgba(0, 0, 0, 0.45)); }
+.helper { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; filter: drop-shadow(0 10px 10px rgba(0, 0, 0, 0.45)); transition: opacity 0.14s ease; animation: fadeIn 0.1s ease; }
+.helper.landing { opacity: 0; }
 .helper-turn {
   position: absolute; left: calc(-1 * var(--bx)); top: calc(-1 * var(--by)); width: var(--w); height: var(--h);
   transform-origin: var(--bx) var(--by); transition: transform 0.16s ease-in-out;
@@ -217,9 +218,10 @@ html, body {
 .nest-watcher img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .nest-watcher:hover { transform: translateY(-2px) rotate(-3deg) scale(1.05); opacity: 1; }
 .nest-watcher.poked { animation: watcherTilt 0.42s var(--ease-bounce); }
-.nest-watcher.away { visibility: hidden; animation: none; }
 .nest-watcher.landed { animation: watcherLand 0.42s var(--ease-spring); }
 .nest-watcher.landed.poked { animation: watcherTilt 0.42s var(--ease-bounce); }
+/* She and the flying one fade into each other, on the way out and on the way back */
+.nest-watcher.away, .nest-watcher.away.landed { opacity: 0; pointer-events: none; animation: none; transition: opacity 0.14s ease; }
 @keyframes watcherLand {
   0% { transform: translateY(-5px) scale(1.06, 0.95); }
   45% { transform: translateY(2px) scale(1.03, 0.94); }
@@ -284,18 +286,6 @@ html, body {
   55% { opacity: 1; }
   100% { opacity: 1; filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.5)); }
 }
-.nest-item.discarding {
-  pointer-events: none;
-  z-index: 980 !important;
-  animation: itemTossedOut 0.85s cubic-bezier(0.32, 0, 0.67, 0) forwards;
-}
-@keyframes itemTossedOut {
-  0% { opacity: 1; }
-  28% { opacity: 1; transform: translate(-50%, -78%) rotate(-16deg) scale(1.06); }
-  55% { opacity: 0.95; transform: translate(-10%, -125%) rotate(12deg) scale(0.92); }
-  100% { opacity: 0; transform: translate(115%, -260%) rotate(62deg) scale(0.45); }
-}
-
 .nest-item.dimmed { opacity: 0.15; filter: grayscale(0.75) blur(0.7px); pointer-events: none; }
 .nest-item.glinting {
   filter: drop-shadow(0 0 14px rgba(244, 196, 48, 0.82)) drop-shadow(0 10px 18px rgba(0, 0, 0, 0.55));
@@ -463,18 +453,16 @@ html, body {
 
 /* Drop-off flight and flung finds: above the nest and the dock, below open sheets */
 .flight-layer { position: fixed; inset: 0; z-index: 60; overflow: hidden; pointer-events: none; }
-.flyer { position: absolute; left: 0; top: 0; will-change: transform; filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.5)); }
-.flyer-turn { width: 100%; height: 100%; }
-.flyer-bird { display: block; width: 100%; height: 100%; animation: wingBeat 0.17s ease-in-out infinite alternate; }
-.flyer-loot {
-  position: absolute; width: 88px; height: 88px; margin-left: -44px;
+.helper-loot {
+  --size: 65px; /* 88 at the scale she carries at */
+  position: absolute; left: 0; top: 0; width: var(--size); height: var(--size); margin-left: calc(var(--size) / -2);
   display: flex; align-items: flex-start; justify-content: center;
-  transform-origin: 50% 0; animation: beakSwing 0.42s ease-in-out infinite alternate;
+  transform-origin: 50% 0; animation: beakSwing 0.42s ease-in-out infinite alternate, lootUp 0.2s ease-out;
 }
-.flyer-loot img { max-width: 88px; max-height: 88px; object-fit: contain; }
-.flyer-chip { width: 62px; height: 74px; border-radius: 6px; background: var(--cream-sticker); padding: 5px; }
-.flyer-chip span { display: block; height: 46px; border-radius: 4px; }
-@keyframes wingBeat { from { transform: translateY(-3px) scaleY(1.05); } to { transform: translateY(4px) scaleY(0.84); } }
+.helper-loot > img { width: auto; height: auto; max-width: var(--size); max-height: var(--size); object-fit: contain; animation: none; }
+.loot-chip { width: 46px; height: 55px; border-radius: 5px; background: var(--cream-sticker); padding: 4px; }
+.loot-chip span { display: block; height: 34px; border-radius: 3px; }
+@keyframes lootUp { from { opacity: 0; scale: 0.3; } }
 @keyframes beakSwing { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
 
 .bird-speech {

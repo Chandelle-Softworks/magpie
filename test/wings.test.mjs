@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 const window = {};
 runInNewContext(readFileSync(new URL('../web/wings.js', import.meta.url)).toString(), { window });
-const { pose, corner, bestCorner, step } = window.MagpieWings;
+const { pose, corner, bestCorner, step, follow } = window.MagpieWings;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 test('she stays on the outside of what she holds, all the way round', () => {
@@ -54,4 +54,46 @@ test('she holds a cut-out by its edge, not by the see-through corner', () => {
   const size = 48, disc = (x, y) => Math.hypot(x - 23.5, y - 23.5) < 20;
   const reach = window.MagpieWings.cutoutReach(disc, size);
   for (const [k] of reach) assert.ok(k > 0.45 && k < 0.62, `${k}`);
+});
+
+const still = { x: 0, y: 0, vx: 0, vy: 0, cx: 0, cy: 0 };
+
+test('once she has hold of something she stays on it, however fast it is dragged', () => {
+  let at = { ...still }, was = { x: 0, y: 0 }, worst = 0;
+  for (let i = 1; i <= 60; i++) {
+    const goal = { x: 200 * Math.sin(i / 6), y: 160 * Math.cos(i / 9) - 160 };
+    at = follow(at, goal, was, 1 / 60);
+    was = goal;
+    worst = Math.max(worst, dist(at, goal));
+  }
+  assert.ok(worst < 2, `${worst}`);
+});
+
+test('a long flight never jumps, and ends exactly where she is wanted', () => {
+  let at = { ...still }, was = null, fastest = 0, speed = 0, jolt = 0;
+  const goal = { x: -300, y: 700 };
+  for (let i = 0; i < 90; i++) {
+    const next = follow(at, goal, was, 1 / 60), moved = dist(next, at);
+    fastest = Math.max(fastest, moved);
+    jolt = Math.max(jolt, Math.abs(moved - speed));
+    speed = moved;
+    at = next;
+    was = goal;
+  }
+  assert.ok(fastest < 32, `${fastest}`);
+  assert.ok(jolt < 14, `${jolt}`);
+  assert.ok(dist(at, goal) < 1, `${dist(at, goal)}`);
+});
+
+test('given something else to do mid-drag she carries on from the speed she had', () => {
+  let at = { ...still }, was = { x: 0, y: 0 };
+  for (let i = 1; i <= 20; i++) { const goal = { x: i * 12, y: 0 }; at = follow(at, goal, was, 1 / 60); was = goal; }
+  const next = follow(at, { x: 240, y: 300 }, null, 1 / 60);
+  assert.ok(next.x - at.x > 5, `${next.x - at.x}`);
+});
+
+test('she keeps the corner she has while it still fits', () => {
+  const box = { left: 0, top: 0, right: 390, bottom: 680 }, shape = [148, 148, 0, 1, box, undefined];
+  assert.equal(bestCorner({ x: 195, y: 340 }, ...shape, 2), 2);
+  assert.notEqual(bestCorner({ x: 360, y: 620 }, ...shape, 2), 2);
 });
