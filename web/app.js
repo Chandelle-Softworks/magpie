@@ -250,11 +250,12 @@
     return new Promise((resolve) => {
       $('bird-speech').textContent = line;
       const overlay = $('bird-overlay');
-      if (wings.solid && !state.reduceMotion) {
+      if (wings.solid) {
+        const ms = state.reduceMotion ? Math.min(420, durationMs) : durationMs;
         overlay.classList.remove('hidden');
         const size = Math.min(260, window.innerWidth * 0.62);
-        wings.moment({ x: window.innerWidth / 2 - size * 0.42, y: window.innerHeight / 2 - 40, facing: 'left', size }, durationMs);
-        setTimeout(() => { overlay.classList.add('hidden'); resolve(); }, durationMs);
+        wings.moment({ x: window.innerWidth / 2 - size * 0.42, y: window.innerHeight / 2 - (state.reduceMotion ? 110 : 40), facing: 'left', size }, ms);
+        setTimeout(() => { overlay.classList.add('hidden'); resolve(); }, ms);
         return;
       }
       const carrier = $('bird-carrier');

@@ -101,3 +101,9 @@ test('switched off, or with the phone on silent, she makes no sound', async () =
   assert.equal(played.length, 1);
   assert.deepEqual(told, [false, true]);
 });
+
+test('there is always a call to pick', async () => {
+  const window = {};
+  runInNewContext(text('sounds.js'), { window, performance: { now: () => 0 }, Math });
+  for (let i = 0; i < 300; i++) assert.ok(window.MagpieSounds.pickCall().notes.length > 0);
+});
