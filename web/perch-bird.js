@@ -278,7 +278,7 @@
     call(ms) { bird.call({ duration: ms, notes: (global.MagpieSounds.CALLS.find((c) => c.ms === ms) || {}).notes }); }, // Voice.java plays it
     startle() { if (bird.mode === 'stand') bird.startle(); },
     rouse() { if (bird.mode === 'stand') bird.rouse(); },
-    show(on) { bird.show(on); if (on && !busy && !finger) { bird.sit(home); sent = ''; } }
+    show(on) { if (!bird) return; bird.show(on); if (on && !busy && !finger) { bird.sit(home); sent = ''; } }
   };
 
   // The wood she perches on stays when she flies off, so it is a picture in a window of its own
