@@ -676,6 +676,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setSounds(boolean on) { Voice.setOn(MainActivity.this, on); }
+
+        @JavascriptInterface
+        public boolean phoneIsQuiet() { return Voice.phoneIsQuiet(MainActivity.this); }
+
+        @JavascriptInterface
         public void haptic(String kind) {
             try {
                 Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
