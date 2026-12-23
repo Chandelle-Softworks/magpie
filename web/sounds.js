@@ -96,8 +96,9 @@
     if (!what) return false;
     const now = performance.now();
     if (now - (heardAt[name] ?? -Infinity) < what.gap) return false;
-    heardAt[name] = now;
-    return play(choose(what.from), what.gain * (d.strength === undefined ? 1 : Math.max(0, Math.min(1, d.strength))));
+    const played = play(choose(what.from), what.gain * (d.strength === undefined ? 1 : Math.max(0, Math.min(1, d.strength))));
+    if (played) heardAt[name] = now;
+    return played;
   }
 
   function setOn(value) {
@@ -109,6 +110,12 @@
 
   if (global.document) {
     for (const type of ['pointerup', 'keydown']) global.document.addEventListener(type, () => { if (!ctx || ctx.state !== 'running') wake(); }, true);
+    // An open context counts as sound playing even when it is silent, and over other apps she would
+    // take it for music and keep quiet
+    global.document.addEventListener('visibilitychange', () => {
+      if (!ctx) return;
+      if (global.document.hidden) ctx.suspend().catch(() => {}); else wake();
+    });
   }
 
   if (global.addEventListener) global.addEventListener('magpie', (e) => { if (e.detail) hear(e.detail.name, e.detail); });

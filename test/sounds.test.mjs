@@ -26,11 +26,11 @@ async function page(android) {
     open(_, url) { this.url = url; }
     send() { this.response = Object.assign(new String(this.url), { byteLength: 1 }); this.onload(); }
   }
-  const window = { addEventListener: (type, f) => { listeners[type] = f; }, AudioContext, XMLHttpRequest, MagpieAndroid: android, document: { hidden: false, addEventListener: (_, f) => touch.push(f) } };
+  const window = { addEventListener: (type, f) => { listeners[type] = f; }, AudioContext, XMLHttpRequest, MagpieAndroid: android, document: { hidden: false, addEventListener: (type, f) => { if (type === 'visibilitychange') listeners.visibility = f; else touch.push(f); } } };
   runInNewContext(text('sounds.js'), { window, XMLHttpRequest, performance: { now: () => clock }, Math });
   touch[0]();
   await new Promise((r) => setTimeout(r, 5));
-  return { sounds: window.MagpieSounds, listeners, played, wait: (ms) => { clock += ms; } };
+  return { sounds: window.MagpieSounds, document: window.document, listeners, played, wait: (ms) => { clock += ms; } };
 }
 
 test('every recording is there, cached for offline use, and as long as the code says', async () => {
@@ -62,6 +62,17 @@ test('she is heard when the page says what she does', async () => {
   listeners.magpie({ detail: { name: 'call', ms: 800 } });
   assert.equal(played.length, 2);
   assert.match(String(played[1][0]), /call-2/);
+});
+
+test('out of sight she lets go of the speaker, and has it back when she returns', async () => {
+  const { sounds, document, listeners, played } = await page();
+  document.hidden = true;
+  listeners.visibility();
+  document.hidden = false;
+  assert.equal(sounds.hear('land'), false);
+  listeners.visibility();
+  assert.equal(sounds.hear('land'), true);
+  assert.equal(played.length, 1);
 });
 
 test('soft movements are softer, repeats are thinned out, and the rest is silent', async () => {
