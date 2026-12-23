@@ -26,6 +26,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+      # GitHub can take a moment to list what was just uploaded, and the deploy fails if it looks too soon
+      - run: sleep 15
       - id: deployment
         uses: actions/deploy-pages@v4
 

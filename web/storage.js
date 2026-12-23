@@ -94,7 +94,10 @@
       const here = new Map((await getAllNests()).map((n) => [n.id, n]));
       for (const n of bundle.nests) await saveNest(joinPieces(here.get(n.id), n));
     }
-    for (const f of bundle.finds) await saveFind(f);
+    // Only a trinket already here keeps its hoard mark, and not if it was made Mine or written on here since the
+    // backup. Anything else out of a backup counts as the user's own, which she never throws out by herself.
+    const marks = new Map((await getAllFinds()).filter((f) => f.level !== 'mine' && !f.note).map((f) => [f.id, f.hoard]));
+    for (const { hoard, ...f } of bundle.finds) await saveFind(hoard && marks.get(f.id) === hoard ? { ...f, hoard } : f);
     // Her taste travels with the nest: lessons from the backup join the ones learned here
     if (bundle.taste && global.MagpieTaste) await updateSetting('taste', (mine) => MagpieTaste.merge(mine, bundle.taste));
     return { nests: (bundle.nests || []).length, finds: bundle.finds.length };

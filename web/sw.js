@@ -5,6 +5,7 @@ const ASSETS = [
   './styles.css',
   './oklab.js',
   './cutter.js',
+  './hoard.js',
   './taste.js',
   './storage.js',
   './cloud.js',

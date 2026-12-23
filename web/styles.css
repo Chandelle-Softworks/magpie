@@ -638,16 +638,17 @@ html, body {
 .loupe-swatch { width: 30px; height: 30px; border-radius: 8px; border: 1.5px solid #fff; transition: background 0.12s ease; }
 .loupe-name { font-size: 0.72rem; color: var(--muted); font-family: var(--font-serif); }
 
-.bench-strip {
-  display: flex; align-items: center; gap: 7px; padding: 9px 12px; overflow-x: auto;
-  background: rgba(15, 25, 45, 0.95); border-top: 1px solid var(--border); scrollbar-width: none;
+.stage-hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+.stage-hint.hidden { display: none; }
+
+.hoard-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.hoard-trinket {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px 8px;
+  background: rgba(28, 45, 77, 0.6); color: var(--cream); border: 1px solid var(--border); border-radius: 14px;
+  font-size: 0.72rem; cursor: pointer;
 }
-.bench-label { font-size: 0.72rem; color: var(--gold); font-weight: 700; white-space: nowrap; }
-.bench-chip {
-  background: rgba(28, 45, 77, 0.85); color: var(--cream); border: 1px solid var(--border);
-  border-radius: 999px; padding: 5px 11px; font-size: 0.76rem; white-space: nowrap; cursor: pointer;
-}
-.bench-chip.active { border-color: var(--gold); color: var(--gold); }
+.hoard-trinket:active { border-color: var(--gold); }
+.hoard-trinket canvas { width: 100%; max-width: 76px; aspect-ratio: 1; }
 
 .refine-banner {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
