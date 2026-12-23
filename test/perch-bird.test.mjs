@@ -41,6 +41,7 @@ test('she picks a thing up at the size it has on the screen, and carries it smal
   assert.equal((s.w - 32 * 0.5), 100);
   assert.equal(s.small, 0.54);
   assert.equal(sticker({ w: 72, h: 72 }, { w: 20, h: 20 }).small, 1, 'small things are not blown up');
+  assert.equal(sticker({ w: 132, h: 232 }, { w: 100, h: 100 }).h, 116, 'nor more than its height allows');
   const wide = sticker({ w: 1032, h: 532 }, { w: 400, h: 200 });
   assert.ok(Math.abs(wide.w - 32 * 0.15 - 150) < 1e-9, 'nothing larger than her window');
 });

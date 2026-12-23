@@ -11,6 +11,7 @@
   const VIEW = 320;                 // room for her, spread wings and a large find
   const SPOT = { x: 80, y: 66 };    // where in the window her body is: just clear of wings and tail
   const LADEN = 96, LARGE = 125;    // the same, across, with a find in her bill, and with one at its full size
+  const STEP = 40;                  // on her feet, hops included, she stays this close to where she landed
   const SHIFT = 0.1;                // seconds in which she goes from one to the other, unseen because she is flying
   const LOOT = 54;                  // longest side of what she carries, once she has it home
   const STICKER_PAD = 16;           // empty border cutter.js leaves round a sticker, in its own pixels
@@ -37,7 +38,7 @@
   // How big to show a sticker so that the thing on it is as big as it is on the screen, but not more than fits
   function sticker(natural, thing, most = 150) {
     const inner = { w: Math.max(1, natural.w - 2 * STICKER_PAD), h: Math.max(1, natural.h - 2 * STICKER_PAD) };
-    const k = Math.min(thing.w / inner.w, most / inner.w, most / inner.h), side = Math.max(inner.w, inner.h) * k;
+    const k = Math.min(thing.w / inner.w, thing.h / inner.h, most / inner.w, most / inner.h), side = Math.max(inner.w, inner.h) * k;
     return { w: natural.w * k, h: natural.h * k, small: Math.min(1, LOOT / side) };
   }
 
@@ -101,6 +102,8 @@
   let calm = false;                 // less motion: she is simply there
   let large = false;                // she is after something, or has it and it is still as large as on the screen
   let spot = SPOT.x;
+  let stood = { x: 0, y: 0 }, laden = false; // when the size of the window was last settled
+  let busy = false;                 // on an errand
   let loot = null;                  // { node, img, small }
 
   function place(at) {
@@ -112,10 +115,12 @@
       lag = { x: lag.x * fade, y: lag.y * fade };
       spot += (across(Boolean(loot), large) - spot) * (1 - Math.exp(-dt / SHIFT));
       view = follow(middle, lag, spot);
-    } else if (flying || !sent) {
+    } else {
+      // With less motion she is somewhere else without having flown there
+      const moved = !sent || (!flying && Math.hypot(at.feet.x - stood.x, at.feet.y - stood.y) > (finger ? 2 : STEP));
+      if (moved) view = follow(middle, { x: 0, y: 0 }, spot = across(Boolean(loot), large));
+      if (moved || flying || laden !== Boolean(loot)) { stood = at.feet; tellSize(at); }
       flying = false;
-      if (!sent) view = follow(middle, { x: 0, y: 0 }, spot = SPOT.x);
-      tellSize(at);
     }
     // Whole pixels, or the window and the page would round apart
     const k = global.devicePixelRatio || 1, x = Math.round(view.x * k) / k, y = Math.round(view.y * k) / k;
@@ -124,6 +129,7 @@
     if (where !== sent) { sent = where; android.moved(x, y); }
   }
   function tellSize(at) {
+    laden = Boolean(loot);
     const s = at ? seat(at.facing, Boolean(loot), { x: at.feet.x - view.x, y: at.feet.y - view.y }) : wings(Boolean(loot), large);
     android.size(s.w, s.h);
   }
@@ -133,11 +139,15 @@
   // One errand at a time: what Android hears about is only the newest
   async function errand(name, job) {
     const mine = ++turn;
+    busy = true;
     wide(false);
     stopHunting();
     let ok = false;
-    try { ok = await job(() => mine === turn); } catch (err) { console.error(name, err && err.stack); ok = mine === turn; }
-    if (mine === turn) android.done(name, Boolean(ok));
+    // A failed errand ends with her being sent home, so that one must not fail in its turn
+    try { ok = await job(() => mine === turn); } catch (err) { console.error(name, err && err.stack); ok = name === 'home'; }
+    if (mine !== turn) return;
+    busy = false;
+    android.done(name, Boolean(ok));
   }
 
   function wide(on) {
@@ -189,7 +199,7 @@
       home = { x, y, facing };
       layer.style.width = w + 'px';
       layer.style.height = h + 'px';
-      if (!bird) wake(); else if (bird.mode === 'stand' && !finger) { bird.sit(home); sent = ''; }
+      if (!bird) wake(); else if (!busy && !finger) { bird.sit(home); sent = ''; }
     },
 
     home() { finger = null; errand('home', land); },
@@ -268,7 +278,7 @@
     call(ms) { bird.call({ duration: ms, notes: (global.MagpieSounds.CALLS.find((c) => c.ms === ms) || {}).notes }); }, // Voice.java plays it
     startle() { if (bird.mode === 'stand') bird.startle(); },
     rouse() { if (bird.mode === 'stand') bird.rouse(); },
-    show(on) { bird.show(on); if (on && bird.mode === 'stand') { bird.sit(home); sent = ''; } }
+    show(on) { bird.show(on); if (on && !busy && !finger) { bird.sit(home); sent = ''; } }
   };
 
   // The wood she perches on stays when she flies off, so it is a picture in a window of its own

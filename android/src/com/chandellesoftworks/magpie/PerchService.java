@@ -575,6 +575,7 @@ public class PerchService extends Service implements BirdView.Listener {
     }
 
     private final Runnable astray = () -> {
+        if (nestOpen) return; // she flies on when it closes
         Log.w("Magpie", "She did not come back");
         flying = false;
         wake();
@@ -588,6 +589,10 @@ public class PerchService extends Service implements BirdView.Listener {
         wood.setVisibility(nestOpen ? View.GONE : View.VISIBLE);
         if (nestOpen) hush.run();
         bird.ask("show(%b)", !nestOpen);
+        if (flying && !nestOpen) {
+            main.removeCallbacks(astray);
+            main.postDelayed(astray, ASTRAY_MS);
+        }
         fade(seeing ? 1 : DOZING);
     }
 
