@@ -51,7 +51,7 @@ if (diff < 0) {
 } else {
   latest.platforms.android = { version, tag, files: [{ name, url: asset.browser_download_url, size: asset.size, digest }] };
   put('latest.json', json, `${JSON.stringify(latest, null, 2)}\n`);
-  put('README.md', readme, `# Magpie\n\n## Android\n\nVersion ${version}\n\n- [${name}](${asset.browser_download_url}) (${Math.round(asset.size / 1024)} KB)\n`);
+  put('README.md', readme, `# Magpie\n\n## Android\n\nVersion ${version}\n\n- [${name}](${asset.browser_download_url}) (${(asset.size / 1048576).toFixed(1)} MB)\n`);
 }
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `url=${asset.browser_download_url}\n`);
 console.log(`Published ${asset.browser_download_url}`);
