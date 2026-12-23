@@ -104,6 +104,14 @@
           <span>Build</span>
         </button>
 
+        <!-- Android app only: sends her out over other apps, and calls her back -->
+        <button id="btn-nest-perch" class="build-btn right hidden" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 10c4-4 8-3 10 4 2-7 6-8 10-4"/>
+          </svg>
+          <span id="nest-perch-label">Send her out</span>
+        </button>
+
         <!-- She holds on to whichever find or nest piece was touched last. Swing her round to turn it.
              wings.js draws her; this is the part of her a finger can take hold of. -->
         <svg id="turn-hint" class="turn-hint hidden" aria-hidden="true"><path></path></svg>
@@ -329,7 +337,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.14.0 · On-device + Cloud Backup</div>
+            <div class="muted-small">Ooh, Shiny · v0.15.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 
