@@ -34,7 +34,7 @@ public class PerchActivity extends Activity {
                 Uri.parse("package:" + getPackageName())), REQ_OVERLAY);
     }
 
-    /** The notification is only a way to feed her or call her home, so she goes out either way. */
+    /** The notification is only a way to call her home, so she goes out either way. */
     private void askToNotify() {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

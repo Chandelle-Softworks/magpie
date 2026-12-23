@@ -20,8 +20,6 @@ import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
-import android.media.Image;
-import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -68,7 +66,6 @@ import java.util.Locale;
 public class PerchService extends Service {
     static final String EXTRA_RESULT = "result";
     static final String EXTRA_DATA = "data";
-    private static final String ACTION_FEED = "feed";
     private static final String ACTION_HOME = "home";
     private static final String PREFS = "perch";
     private static final String CHANNEL = "perch";
@@ -82,6 +79,8 @@ public class PerchService extends Service {
     private static final long BLINK_MS = 180;
     /** A look that takes longer than this is not coming back. */
     private static final long LOST_MS = 45000;
+    /** No picture of the screen after this long, and she tries another way of looking. */
+    private static final long DARK_MS = 1200;
     private static final long BUBBLE_MS = 5000;
     private static final int CAPTURE_SHORT_SIDE = 720;
     private static final int THUMB_W = 24, THUMB_H = 48;
@@ -105,7 +104,8 @@ public class PerchService extends Service {
 
     private MediaProjection projection;
     private VirtualDisplay display;
-    private ImageReader reader;
+    private volatile Eyes eyes;
+    private int resizes, pauses;          // for her excuse when there is nothing to see
     private volatile int screenW, screenH;
 
     // Her middle, in screen pixels
@@ -130,7 +130,6 @@ public class PerchService extends Service {
     private boolean leaving;
 
     // The capture thread's own
-    private Image held;
     private float[] lastThumb, lookedThumb;
     private boolean glanceQueued;
 
@@ -202,11 +201,6 @@ public class PerchService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         String action = intent == null ? null : intent.getAction();
-        if (ACTION_FEED.equals(action)) {
-            if (bird == null) stopSelf();
-            else think("feed()");
-            return START_NOT_STICKY;
-        }
         if (ACTION_HOME.equals(action)) {
             goHome();
             return START_NOT_STICKY;
@@ -280,12 +274,11 @@ public class PerchService extends Service {
                 .setColor(0xFFF4C430)
                 .setContentTitle(!seeing ? "Your magpie is dozing" : hungry ? "Your magpie is hungry" : "Your magpie is out")
                 .setContentText(!seeing ? "Tap her to wake her up."
-                        : hungry ? "She drops what you tell her to, but she won’t learn from it."
+                        : hungry ? "Find some food on the screen and tap her. She won’t learn until she eats."
                         : "Tap her to grab something shiny. Tap again to make her drop it.")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setShowWhen(false)
-                .addAction(new Notification.Action.Builder(null, "Feed her", command(ACTION_FEED, 1)).build())
                 .addAction(new Notification.Action.Builder(null, "Call her home", command(ACTION_HOME, 2)).build())
                 .build();
     }
@@ -629,15 +622,14 @@ public class PerchService extends Service {
     /** On the capture thread: keeps a copy of the screen as it is now, and sets her thinking about it. */
     private void takeFrame() {
         lookBegan = SystemClock.uptimeMillis();
-        Image img = held;
-        if (img == null) {
+        Eyes e = eyes;
+        ByteBuffer from = e == null ? null : e.pixels();
+        if (from == null) {
             main.post(this::nothingToSee);
             return;
         }
-        lookedThumb = thumb(img);
-        Image.Plane plane = img.getPlanes()[0];
-        ByteBuffer from = plane.getBuffer();
-        int w = img.getWidth(), h = img.getHeight(), stride = plane.getRowStride();
+        lookedThumb = thumb(e, from);
+        int w = e.w, h = e.h, stride = e.stride();
         byte[] copy = frame != null && frame.length == w * h * 4 ? frame : new byte[w * h * 4];
         for (int row = 0; row < h; row++) {
             from.position(row * stride);
@@ -649,20 +641,22 @@ public class PerchService extends Service {
         main.post(() -> think("look(" + lookedAsked + ")"));
     }
 
-    /** Android has not handed over any picture of the screen. Hand it a fresh surface, and look again. */
+    /** Android has not handed over any picture of the screen. Try the other ways of looking, then say so. */
     private void nothingToSee() {
         looking = false;
         if (!seeing || display == null) return;
         Log.w("Magpie", "No picture of the screen, try " + retries);
         if (!lookedAsked) return;
-        if (retries++ < 2) {
-            resizeEyes(screenW, screenH);
-            main.postDelayed(() -> look(true), 500);
+        if (retries++ < Eyes.KINDS) {
+            main.removeCallbacks(dark);
+            lookAnotherWay();
+            main.postDelayed(() -> look(true), 600);
             return;
         }
         ponder(false);
         shake();
-        say("Android isn’t showing her the screen. Call her home and send her out again.");
+        say("Android isn’t showing her the screen. (Android " + Build.VERSION.SDK_INT + ", " + screenW + "×" + screenH
+                + ", resized " + resizes + ", paused " + pauses + ")");
     }
 
     private String excuse(JSONObject found) {
@@ -673,7 +667,7 @@ public class PerchService extends Service {
         }
     }
 
-    /** What she made of it: { thing: box, sticker: data URL, calm }, null, or { nothing: why } if you asked. */
+    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, learned, calm }, null, or { nothing: why } if you asked. */
     private void saw(JSONObject found) {
         if (!looking) return; // she had been given up on
         looking = false;
@@ -693,6 +687,10 @@ public class PerchService extends Service {
             return;
         }
         try {
+            if (found.has("eat")) {
+                eat(found.getJSONObject("eat"), found.optInt("learned"), found.optBoolean("calm"));
+                return;
+            }
             String url = found.getString("sticker");
             byte[] png = Base64.decode(url.substring(url.indexOf(',') + 1), Base64.DEFAULT);
             Bitmap loot = BitmapFactory.decodeByteArray(png, 0, png.length);
@@ -755,14 +753,6 @@ public class PerchService extends Service {
         }
 
         @JavascriptInterface
-        public void fed() {
-            main.post(() -> {
-                nod();
-                tellNest(null);
-            });
-        }
-
-        @JavascriptInterface
         public void waking(String stage) { waking = stage; }
 
         @JavascriptInterface
@@ -807,10 +797,17 @@ public class PerchService extends Service {
             public void onCapturedContentVisibilityChanged(boolean visible) { sharedInView = visible; }
         }, main);
         measureScreen();
-        reader = newReader(screenW, screenH);
-        display = projection.createVirtualDisplay("Magpie", reader.getWidth(), reader.getHeight(),
+        resizes = pauses = 0;
+        eyes = openEyes(prefs(this).getInt("eyes", 0), screenW, screenH);
+        display = projection.createVirtualDisplay("Magpie", eyes.surfaceW, eyes.surfaceH,
                 getResources().getDisplayMetrics().densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.getSurface(), null, null);
+                eyes.surface(), new VirtualDisplay.Callback() {
+                    @Override
+                    public void onPaused() { pauses++; }
+                }, main);
+        darkTries = 0;
+        main.removeCallbacks(dark);
+        main.postDelayed(dark, DARK_MS);
         seeing = true;
         sharedInView = true;
         lookEnded = 0;
@@ -819,34 +816,63 @@ public class PerchService extends Service {
         tellNest(null);
     }
 
-    private ImageReader newReader(int w, int h) {
-        float k = Math.min(1f, CAPTURE_SHORT_SIDE / (float) Math.min(w, h));
-        ImageReader r = ImageReader.newInstance(Math.round(w * k), Math.round(h * k), PixelFormat.RGBA_8888, 3);
-        r.setOnImageAvailableListener(this::newFrame, capture);
-        return r;
+    private Eyes openEyes(int kind, int w, int h) {
+        Eyes[] made = new Eyes[1];
+        made[0] = Eyes.open(kind, w, h, CAPTURE_SHORT_SIDE, capture, () -> { if (made[0] == eyes) queueGlance(); });
+        return made[0];
     }
 
     private void resizeEyes(int w, int h) {
         if (display == null || w <= 0 || h <= 0) return;
-        ImageReader old = reader;
-        reader = newReader(w, h);
-        display.resize(reader.getWidth(), reader.getHeight(), getResources().getDisplayMetrics().densityDpi);
-        display.setSurface(reader.getSurface());
+        resizes++;
+        Eyes now = openEyes(eyes.kind, w, h);
+        // Android also says so when nothing has changed, and a new surface only costs her the picture she has
+        if (now.surfaceW == eyes.surfaceW && now.surfaceH == eyes.surfaceH) capture.post(now::close);
+        else lookThrough(now);
+    }
+
+    private void lookThrough(Eyes now) {
+        Eyes old = eyes;
+        eyes = now;
+        if (now.surfaceW != old.surfaceW || now.surfaceH != old.surfaceH) {
+            display.resize(now.surfaceW, now.surfaceH, getResources().getDisplayMetrics().densityDpi);
+        }
+        display.setSurface(now.surface());
         retire(old);
+    }
+
+    private int darkTries;
+
+    /** Some phones never paint on one kind of surface. The kind that worked is the one she starts with next time. */
+    private final Runnable dark = this::checkEyes;
+
+    private void checkEyes() {
+        if (display == null || eyes == null) return;
+        if (eyes.frames > 0) {
+            prefs(this).edit().putInt("eyes", eyes.kind).apply();
+            return;
+        }
+        if (++darkTries >= Eyes.KINDS) return; // a tap goes round them again
+        lookAnotherWay();
+        main.postDelayed(dark, DARK_MS);
+    }
+
+    private void lookAnotherWay() {
+        int kind = (eyes.kind + 1) % Eyes.KINDS;
+        Log.w("Magpie", "No picture of the screen with eyes " + eyes.kind + ", trying " + kind);
+        lookThrough(openEyes(kind, screenW, screenH));
     }
 
     private void closeEyes() {
         seeing = false;
         if (display != null) display.release();
         display = null;
-        if (reader != null) retire(reader);
-        reader = null;
+        if (eyes != null) retire(eyes);
+        eyes = null;
     }
 
-    private void retire(ImageReader old) {
+    private void retire(Eyes old) {
         capture.post(() -> {
-            if (held != null) held.close();
-            held = null;
             lastThumb = lookedThumb = null;
             old.close();
         });
@@ -874,19 +900,6 @@ public class PerchService extends Service {
         place();
     }
 
-    private void newFrame(ImageReader from) {
-        Image img;
-        try {
-            img = from.acquireLatestImage();
-        } catch (IllegalStateException e) {
-            return; // closed meanwhile
-        }
-        if (img == null) return;
-        if (held != null) held.close();
-        held = img;
-        queueGlance();
-    }
-
     private void queueGlance() {
         if (glanceQueued) return;
         glanceQueued = true;
@@ -901,8 +914,11 @@ public class PerchService extends Service {
      * still or a moment has passed, she takes a proper look. A still screen costs nothing at all.
      */
     private void glance() {
-        if (!auto || !ready || !seeing || nestOpen || held == null) return;
-        float[] now = thumb(held);
+        Eyes e = eyes;
+        if (!auto || !ready || !seeing || nestOpen || e == null) return;
+        ByteBuffer px = e.pixels();
+        if (px == null) return;
+        float[] now = thumb(e, px);
         boolean moving = Pixels.difference(now, lastThumb) > MOVING;
         lastThumb = now;
         if (Pixels.difference(now, lookedThumb) < CHANGED) return;
@@ -917,10 +933,8 @@ public class PerchService extends Service {
     }
 
     /** Brightness in a coarse grid, leaving out the part of the screen she is on. */
-    private float[] thumb(Image img) {
-        Image.Plane plane = img.getPlanes()[0];
-        ByteBuffer px = plane.getBuffer();
-        int w = img.getWidth(), h = img.getHeight(), stride = plane.getRowStride();
+    private float[] thumb(Eyes e, ByteBuffer px) {
+        int w = e.w, h = e.h, stride = e.stride();
         float[] out = new float[THUMB_W * THUMB_H];
         float birdX = x / screenW * THUMB_W, birdY = y / screenH * THUMB_H;
         for (int j = 0, o = 0; j < THUMB_H; j++) {
@@ -1014,6 +1028,51 @@ public class PerchService extends Service {
                 if (carrying) showOff();
             });
         });
+    }
+
+    /** Down to the food, a few good pecks, and back to her perch. */
+    private void eat(JSONObject food, int learned, boolean calm) throws Exception {
+        float foodX = (float) (food.getDouble("x") + food.getDouble("w") / 2) * screenW;
+        float foodY = (float) (food.getDouble("y") + food.getDouble("h") / 2) * screenH;
+        String thanks = learned > 0 ? "Yum. She thought over " + learned + (learned == 1 ? " thing" : " things") + " you told her."
+                : "Yum. She’s listening.";
+        if (flight != null) flight.end();
+        if (calm) {
+            buzz();
+            say(thanks);
+            tellNest(null);
+            return;
+        }
+        float startX = x, startY = y;
+        flying = true;
+        touchable(false);
+        bird.flying = true;
+        bird.facingRight = foodX > startX;
+        float overX = foodX - bird.lootX(), overY = foodY - bird.lootY();
+        animate(460, (k) -> {
+            arc(startX, startY, overX, overY, -40 * dp, k);
+            place();
+        }, () -> animate(1100, (k) -> {
+            float peck = (float) Math.abs(Math.sin(4 * Math.PI * k));
+            y = overY - 16 * dp * (1 - peck);
+            bird.tilt = (bird.facingRight ? 1 : -1) * 16 * peck;
+            place();
+        }, () -> {
+            buzz();
+            bird.tilt = 0;
+            bird.facingRight = homeX() > overX;
+            animate(560, (k) -> {
+                arc(overX, overY, homeX(), homeY(), 46 * dp, k);
+                place();
+            }, () -> {
+                flying = false;
+                settle();
+                place();
+                say(thanks);
+                tellNest(null);
+                capture.post(this::queueGlance);
+            });
+        }));
     }
 
     private void grab(Bitmap loot, float size) {
