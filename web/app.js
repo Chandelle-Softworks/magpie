@@ -368,7 +368,7 @@
 
   // ---- One viewpoint for the nest, what lies in it, and her ----
   // Seen at a slant a nest looks shorter than it is, so on a tall screen it is made a little longer, but not so long that it turns small side on
-  const LONGER = 1.15, LONGEST = 1.85;
+  const LONGER = 1.15, LONGEST = 1.7;
   let nestTurn = 0, viewed = null;      // how far the nest has been turned, in radians
   function nestView() {
     // The page doesn't change size while the nest is being turned, and asking would hold every frame up
@@ -388,13 +388,17 @@
   // Where a thing in the nest is on the page, from the nest's own corner
   function spotOf(thing) {
     const v = nestView(), x = (thing.x ?? 0.5) * v.width, y = (thing.y ?? 0.5) * v.height;
-    return v.project(x, y, v.ground(x, y) + LYING);
+    return v.project(x, y, restOf(thing)?.z ?? v.ground(x, y) + LYING);
   }
+  // How a find lies, once the nest has worked out what it lies on
+  const restOf = (thing) => (nest3d ? nest3d.restOf(thing.id) : undefined);
   // How a thing lying there is seen: foreshortened, turned with the nest, and leaning a little where the nest slopes.
   // A thing in the hand is held level.
   function lieOf(thing, level = false) {
     const v = nestView(), [a, b, c, d] = v.flat;
     if (level || !v.tilt) return [a, b, c, d];
+    const rest = restOf(thing);
+    if (rest) return [a, b - v.up * rest.gx, c, d - v.up * rest.gy];
     const x = (thing.x ?? 0.5) * v.width, y = (thing.y ?? 0.5) * v.height, by = 36, k = (0.4 * v.up) / (by * 2);
     return [a, b - k * (v.ground(x + by, y) - v.ground(x - by, y)), c, d - k * (v.ground(x, y + by) - v.ground(x, y - by))];
   }
@@ -537,7 +541,7 @@
       return chip;
     }
     const img = document.createElement('img');
-    img.src = find.stickerDataUrl;
+    img.src = MagpieDepth.srcOf(find.stickerDataUrl);
     img.alt = '';
     return img;
   }
@@ -559,7 +563,9 @@
       const el = findElement(find.id);
       if (el) {
         el.classList.remove('carried');
+        settleDown(el, find);
         if (!state.reduceMotion) {
+          looseFor(el, 'landing', 460);
           const base = el.classList.contains('nest-item') ? el.style.transform : '';
           el.animate([
             { transform: `translateY(${-DROP_HEIGHT}px) ${base} scale(0.6)`, easing: 'cubic-bezier(0.5, 0, 0.9, 0.6)' },
@@ -694,6 +700,7 @@
 
   function buildFindVisual(find) {
     if (find.kind === 'color') {
+      if (nest3d) return MagpieDepth.wrap(cardPicture(find), drawSoon);
       const card = document.createElement('div');
       card.className = 'paint-chip-card';
       card.innerHTML = `
@@ -707,7 +714,88 @@
     img.src = find.stickerDataUrl;
     img.alt = find.note || find.fontName || find.title || 'Shiny find';
     img.draggable = false;
-    return MagpieDepth.wrap(img);
+    return MagpieDepth.wrap(img, drawSoon);
+  }
+
+  // A colour's card as a picture, so that it can lie in the solid nest like any other find
+  function cardPicture(find) {
+    const k = 3, w = 116, h = 142, c = document.createElement('canvas'), ctx = c.getContext('2d'), style = getComputedStyle(document.documentElement), font = (name) => style.getPropertyValue(name).trim() || 'serif';
+    c.width = w * k; c.height = h * k;
+    ctx.scale(k, k);
+    const box = (x, y, bw, bh, r, colour) => { ctx.fillStyle = colour; ctx.beginPath(); ctx.roundRect(x, y, bw, bh, r); ctx.fill(); };
+    box(0, 0, w, h, 8, '#F6F1E5');
+    box(8, 8, w - 16, 82, 5, find.hex || '#F4C430');
+    ctx.fillStyle = '#1A2233';
+    ctx.font = '700 12.5px ' + font('--font-mono');
+    ctx.fillText(find.hex || '#F4C430', 8, 109, w - 16);
+    ctx.fillStyle = '#475569';
+    ctx.font = '11.5px ' + font('--font-serif');
+    let name = find.colorName || 'Shiny Swatch';
+    while (name.length > 2 && ctx.measureText(name).width > w - 16) name = name.replace(/…$/, '').slice(0, -1) + '…';
+    ctx.fillText(name, 8, 127);
+    const img = document.createElement('img');
+    img.className = 'card-picture';
+    img.src = c.toDataURL();
+    img.alt = (find.colorName || 'Shiny Swatch') + ' ' + (find.hex || '');
+    img.draggable = false;
+    return img;
+  }
+
+  // ---- Finds lying in the solid nest ----
+  // At rest a find is part of the nest's drawing, so the rim and the twigs hide it like anything else in there.
+  // In the hand, in the air or picked out by a search it is loose, on top of everything.
+  const LOOSE = ['dragging', 'settling', 'rummaging', 'carried', 'landing', 'just-stashed', 'glinting', 'dimmed'];
+  const isLoose = (el) => state.building || LOOSE.some((c) => el.classList.contains(c));
+  let soon = 0;
+  function drawSoon() { clearTimeout(soon); soon = setTimeout(() => { if (!state.isGridView) drawNest(); }, 40); }
+  function looseFor(el, why, ms) {
+    el.classList.add(why);
+    setTimeout(() => { el.classList.remove(why); if (!state.isGridView) drawNest(); }, ms);
+  }
+  // A find with its picture, the way nest3d.js wants it, or null while there is no picture
+  function sheetOf(el, find) {
+    const cut = el.querySelector('.cut'), face = cut && MagpieDepth.faceOf(cut);
+    return face ? { id: find.id, x: find.x, y: find.y, angle: find.angle, scale: find.scale, face } : null;
+  }
+  function findSheets(all = false) {
+    const finds = new Map(state.finds.map((f) => [f.id, f]));
+    return [...$('nest-canvas').querySelectorAll('.nest-item')].filter((el) => finds.has(el.dataset.id) && (all || !isLoose(el)))
+      .sort((a, b) => a.style.zIndex - b.style.zIndex).map((el) => sheetOf(el, finds.get(el.dataset.id))).filter(Boolean);
+  }
+  // Works out how a find is going to lie before it is put down, so that it doesn't jump when it gets there
+  function settleDown(el, find) {
+    const sheet = nest3d && el.classList.contains('nest-item') ? sheetOf(el, find) : null;
+    if (sheet && nest3d.settle(sheet)) lay(el, find);
+  }
+  // Where in the nest something let go of at a spot of the page ends up
+  function dropSpot(el, thing, X, Y) {
+    const v = nestView(), sheet = nest3d ? sheetOf(el, thing) : null, first = sheet && nest3d.at(v, X, Y);
+    if (!first) return v.find(X, Y, LYING);
+    let p = first;
+    for (let i = 0; i < 4; i++) { const rest = nest3d.settle({ ...sheet, x: p.x / v.width, y: p.y / v.height }); p = v.unproject(X, Y, rest ? rest.z : first.z); }
+    return p;
+  }
+  // The find to be seen where a finger came down, or just next to it. What the rim hides can't be taken hold of.
+  function findUnder(e) {
+    const box = $('nest-canvas').getBoundingClientRect(), v = nestView(), look = (dx, dy) => nest3d.at(v, e.clientX - box.left + dx, e.clientY - box.top + dy)?.id;
+    for (const r of [0, 7, 14]) for (let i = 0; i < (r ? 8 : 1); i++) { const id = look(r * Math.cos(i * 0.785), r * Math.sin(i * 0.785)); if (id) return findElement(id); }
+    return null;
+  }
+  // Nothing there but nest
+  function bareAt(e) {
+    if (e.target.closest('button, .nest-piece')) return false;
+    const el = e.target.closest('.nest-item');
+    return !el || Boolean(nest3d && el.classList.contains('woven') && !findUnder(e));
+  }
+  // A find's little badge goes behind the rim with it
+  function hideBadges() {
+    const v = nestView();
+    for (const el of $('nest-canvas').querySelectorAll('.mine-tier, .very-shiny-tier')) {
+      const find = state.finds.find((f) => f.id === el.dataset.id), rest = find && restOf(find);
+      if (!rest || !el.classList.contains('woven')) { el.classList.remove('behind'); continue; }
+      const at = spotOf(find), p = through(lieOf(find), MagpieWings.corner({ x: 0, y: 0 }, el.offsetWidth, el.offsetHeight, find.angle ?? 0, find.scale ?? 1, 0)), seen = nest3d.at(v, at.x + p.x, at.y + p.y);
+      el.classList.toggle('behind', Boolean(seen) && seen.id !== find.id && seen.z > rest.z + 16);
+    }
   }
 
   // Keeps the light coming from the same side while a thing turns
@@ -847,9 +935,8 @@
 
       if (state.justStashedId === find.id) {
         state.justStashedId = null;
-        el.classList.add('just-stashed');
+        looseFor(el, 'just-stashed', 620);
         spawnLandingGlint(px, py);
-        setTimeout(() => el.classList.remove('just-stashed'), 620);
       }
     }
   }
@@ -871,6 +958,7 @@
 
   // Moving, turning, resizing and flinging, the same for finds and for the pieces the nest is built from.
   // One finger moves it. A second finger anywhere turns and resizes it. Shift + wheel turns, wheel resizes.
+  const downs = new WeakMap();
   function attachHandling(el, { get, save, raise, tap, fling, margin }) {
     const canvas = $('nest-canvas');
     const fingers = new Map();
@@ -889,7 +977,7 @@
       rebase();
     };
 
-    el.addEventListener('pointerdown', (e) => {
+    const down = (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       e.stopPropagation();
       if (state.held && state.held.el.isConnected) return;
@@ -906,6 +994,12 @@
       el.classList.add('dragging');
       drawNest();
       el.style.transform = restingPose(thing, 1.07);
+    };
+    downs.set(el, down);
+    el.addEventListener('pointerdown', (e) => {
+      if (!nest3d || !el.classList.contains('woven') || el.classList.contains('nest-piece') || state.held) { down(e); return; }
+      const seen = findUnder(e);
+      if (seen && downs.has(seen)) downs.get(seen)(e);
     });
 
     el.addEventListener('pointermove', (e) => {
@@ -951,12 +1045,12 @@
           fling(thing, vx, vy);
           return;
         }
-        const v = nestView(), down = v.find(held.x, held.y, LYING);
-        thing.x = Math.max(margin.x, Math.min(1 - margin.x, down.x / v.width));
-        thing.y = Math.max(margin.y, Math.min(1 - margin.y, down.y / v.height));
-        el.classList.add('settling');
+        const v = nestView(), at = dropSpot(el, thing, held.x, held.y);
+        thing.x = Math.max(margin.x, Math.min(1 - margin.x, at.x / v.width));
+        thing.y = Math.max(margin.y, Math.min(1 - margin.y, at.y / v.height));
+        looseFor(el, 'settling', 280);
+        settleDown(el, thing);
         lay(el, thing);
-        setTimeout(() => el.classList.remove('settling'), 280);
       }
       el.style.transform = restingPose(thing);
       relight(el, thing);
@@ -975,6 +1069,7 @@
     }, { passive: false });
 
     el.addEventListener('wheel', (e) => {
+      if (bareAt(e)) return;
       e.preventDefault();
       const t = get(), delta = e.deltaY || e.deltaX;
       if (e.shiftKey) t.angle = MagpieNest.normalAngle((t.angle || 0) + (delta > 0 ? 7 : -7));
@@ -982,7 +1077,7 @@
       el.style.transform = restingPose(t);
       relight(el, t);
       save(t);
-      if (state.picked && state.picked.el === el) { placeKnob(); restKnob(); }
+      if (state.picked && state.picked.el === el) { drawNest(); placeKnob(); restKnob(); }
       else pick({ el, get, save });
     }, { passive: false });
   }
@@ -1069,6 +1164,7 @@
       turning = { id: e.pointerId, p, thing, bearing, from: bearing(e), angle: thing.angle ?? 0 };
       try { knob.setPointerCapture(e.pointerId); } catch (_) {}
       p.el.classList.add('dragging');
+      drawNest();
     });
     knob.addEventListener('pointermove', (e) => {
       if (!turning || e.pointerId !== turning.id) return;
@@ -1084,6 +1180,8 @@
       turning = null;
       p.el.classList.remove('dragging');
       relight(p.el, thing);
+      settleDown(p.el, thing);
+      drawNest();
       p.save(thing);
       haptic('tap');
       placeKnob();
@@ -1100,6 +1198,7 @@
       el.style.transform = restingPose(thing);
       relight(el, thing);
       save(thing);
+      drawNest();
       placeKnob();
       restKnob();
     });
@@ -1130,8 +1229,9 @@
     }
     // The pieces are in the nest's own drawing; their places only have to be right for the next finger
     if (!spin.moving) for (const el of $('nest-pieces').children) if (pieces.has(el.dataset.id)) lay(el, pieces.get(el.dataset.id));
-    // Fresh light on one find a frame, and on all of them at the end
-    const lit = [...$('nest-canvas').querySelectorAll('.nest-item')];
+    if (!spin.moving || spin.due % 3 === 0) hideBadges();
+    // Fresh light on one loose find a frame, and on all of them at the end
+    const lit = [...$('nest-canvas').querySelectorAll('.nest-item:not(.woven)')];
     for (const el of spin.moving ? lit.slice(spin.due % (lit.length || 1), (spin.due++ % (lit.length || 1)) + 1) : lit) if (finds.has(el.dataset.id)) relight(el, finds.get(el.dataset.id));
     wings.refresh();
   }
@@ -1177,7 +1277,7 @@
   function bindTurning() {
     const canvas = $('nest-canvas');
     canvas.addEventListener('pointerdown', (e) => {
-      if (!nest3d || spin.id !== null || state.held || state.isRummaging || (e.button !== 0 && e.pointerType === 'mouse') || e.target.closest('button, .nest-item, .nest-piece')) return;
+      if (!nest3d || spin.id !== null || state.held || state.isRummaging || (e.button !== 0 && e.pointerType === 'mouse') || !bareAt(e)) return;
       spin.id = e.pointerId;
       spin.speed = 0;
       spin.from = spin.at = { x: e.clientX, y: e.clientY };
@@ -1215,7 +1315,7 @@
     canvas.addEventListener('pointerup', letGo);
     canvas.addEventListener('pointercancel', letGo);
     canvas.addEventListener('wheel', (e) => {
-      if (!nest3d || e.target.closest('button, .nest-item, .nest-piece')) return;
+      if (!nest3d || !bareAt(e)) return;
       e.preventDefault();
       hideKnob();
       if (!spin.moving) { spin.moving = true; $('app').classList.add('turning'); spin.last = performance.now(); if (!spin.frame) spin.frame = requestAnimationFrame(spinOn); }
@@ -1237,23 +1337,35 @@
   // The solid nest is drawn again whenever a piece in it changes. A piece that is held or chosen lies loose on
   // top; let go, it is woven in with twigs over it.
   let wovenNest = '', shownNest = '';
+  const faceNumbers = new WeakMap();
+  let facesSeen = 0;
+  const faceNumber = (data) => { if (!faceNumbers.has(data)) faceNumbers.set(data, ++facesSeen); return faceNumbers.get(data); };
   function weaveNest(w, h) {
     const nest = activeNest(), back = nest3d.canvas;
     if (!nest || state.isGridView) return;
     const els = new Map([...$('nest-pieces').children].map((el) => [el.dataset.id, el]));
     const loose = (id) => { const el = els.get(id); return Boolean(el) && (el.classList.contains('dragging') || el.classList.contains('picked')); };
     const pieces = (nest.pieces || []).filter((p) => MagpieNest.isPiece(p.kind) && !loose(p.id)).map(({ id, kind, seed, x, y, angle, scale }) => ({ id, kind, seed, x, y, angle, scale }));
-    const key = JSON.stringify([nest.id, w, h, nestView().height, window.devicePixelRatio, pieces]);
+    const sheets = findSheets(), items = [...$('nest-canvas').querySelectorAll('.nest-item')], finds = new Map(state.finds.map((f) => [f.id, f]));
+    for (const el of items) if (el.classList.contains('woven') && isLoose(el)) { el.classList.remove('woven', 'behind'); if (finds.has(el.dataset.id)) relight(el, finds.get(el.dataset.id)); }
+    const key = JSON.stringify([nest.id, w, h, nestView().height, window.devicePixelRatio, pieces, sheets.map(({ face, ...f }) => [f, face.width, face.height, faceNumber(face.data)])]);
     if (key === wovenNest) return;
     wovenNest = key;
     if (shownNest !== nest.id) back.classList.add('bare');
-    nest3d.draw(nestView(), MagpieNest.hash(nest.id), pieces, nestView).then((drawn) => {
+    nest3d.draw(nestView(), MagpieNest.hash(nest.id), pieces, sheets, nestView).then((drawn) => {
       if (drawn === null) { if (!nest3d || !nest3d.away()) flatNest(); return; }
       if (!drawn) return;
       shownNest = nest.id;
       back.classList.remove('bare');
       const ids = new Set(pieces.map((p) => p.id));
       for (const el of $('nest-pieces').children) el.classList.toggle('woven', ids.has(el.dataset.id));
+      const lying = new Set(sheets.map((f) => f.id));
+      for (const el of $('nest-canvas').querySelectorAll('.nest-item')) {
+        const there = lying.has(el.dataset.id) && !isLoose(el), find = state.finds.find((f) => f.id === el.dataset.id);
+        el.classList.toggle('woven', there);
+        if (there && find) lay(el, find);
+      }
+      hideBadges();
     });
   }
 
@@ -1265,7 +1377,7 @@
     stopSpin();
     document.body.classList.remove('solid-nest');
     for (const look of document.querySelectorAll('.piece-look')) look.innerHTML = MagpieNest.pieceSvg(look.dataset.kind, look.dataset.seed);
-    for (const el of $('nest-pieces').children) el.classList.remove('woven');
+    for (const el of document.querySelectorAll('.woven')) el.classList.remove('woven', 'behind');
     render();
   }
 
@@ -1500,6 +1612,7 @@
 
     const now = Date.now();
     const shuffled = [...state.finds].sort(() => Math.random() - 0.5);
+    const lying = new Map(shuffled.map((f, idx) => [f.id, idx]));
     shuffled.forEach((f, idx) => {
       f.x = 0.16 + Math.random() * 0.68;
       f.y = 0.16 + Math.random() * 0.66;
@@ -1509,12 +1622,14 @@
       MagpieStore.saveFind(f);
     });
     state.maxZ = 15 + shuffled.length;
+    if (nest3d && !state.isGridView) nest3d.plan(findSheets(true).sort((a, b) => lying.get(a.id) - lying.get(b.id)));
     render();
     queueCloudBackup();
     if (!tossUndoShowing()) showToast('Rummaged the nest.');
     setTimeout(() => {
       state.isRummaging = false;
       $('nest-canvas').querySelectorAll('.nest-item.rummaging').forEach((el) => el.classList.remove('rummaging'));
+      if (!state.isGridView) drawNest();
     }, 620);
   }
 

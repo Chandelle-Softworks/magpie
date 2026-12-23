@@ -305,15 +305,15 @@ html, body {
 .nest-item.dragging {
   cursor: grabbing;
   transition: filter 0.18s ease;
-  filter: drop-shadow(0 22px 26px rgba(0, 0, 0, 0.68));
+  filter: drop-shadow(0 13px 9px rgba(3, 5, 11, 0.42));
 }
 .nest-item.just-stashed {
   animation: lootDropIn 0.54s var(--ease-bounce);
 }
 @keyframes lootDropIn {
-  0% { opacity: 0; filter: drop-shadow(0 26px 28px rgba(0, 0, 0, 0.72)); }
+  0% { opacity: 0; filter: drop-shadow(0 16px 12px rgba(3, 5, 11, 0.45)); }
   55% { opacity: 1; }
-  100% { opacity: 1; filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.5)); }
+  100% { opacity: 1; filter: drop-shadow(0 1px 1px rgba(3, 5, 11, 0.2)); }
 }
 .nest-item.dimmed { opacity: 0.15; filter: grayscale(0.75) blur(0.7px); pointer-events: none; }
 .nest-item.glinting {
@@ -343,6 +343,11 @@ html, body {
 .cut { position: relative; line-height: 0; }
 .cut canvas { position: absolute; pointer-events: none; max-width: none; max-height: none; }
 .cut img { position: relative; }
+.cut img.cleaned { opacity: 0; }
+/* Lying in the solid nest it is part of the nest's own drawing, and this box is only there for the finger */
+.nest-item.woven .cut { opacity: 0; }
+.nest-item.behind::after { opacity: 0; }
+.nest-item img.card-picture { width: 116px; }
 
 /* Landing Glint Ripple & Drifting Sparkles */
 .glint-ripple {

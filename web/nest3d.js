@@ -6,7 +6,7 @@
 //   const view = MagpieNest3D.viewOf({ width, height, yaw, rim })  where things in the nest are on the page
 //   const nest3d = MagpieNest3D.create({ onError, onBack });       null without WebGL 2: nest.js paints it flat
 //   nest3d.canvas                                                  put this on the page
-//   await nest3d.draw(view, seed, pieces)      true once it is on the page, false if a newer one came first
+//   await nest3d.draw(view, seed, pieces, finds)   finds: { id, x, y, angle, scale, face } from MagpieDepth.faceOf. true once it is on the page, false if a newer one came first
 //   nest3d.turn(view, moving)                  the same nest from another side, at once
 //   nest3d.sprite(kind, seed, { angle, view })  one loose piece lying flat, lit as if turned by angle
 (function (global) {
@@ -39,8 +39,9 @@
   // From places in the nest (x right, y down as saved, z up, in px of a nest seen from straight above) to places
   // on the page and back. yaw turns it clockwise, in radians. It draws back as its long side comes round.
   // width, height: the nest's own. page: how high the piece of page is that it is seen on; that is as wide as the nest.
-  function viewOf({ width, height, page = height, yaw = 0, tilt = TILT, rim }) {
-    const c = cos(yaw), s = sin(yaw), ct = cos(tilt), st = sin(tilt), a = width / 2, b = height / 2, q = 2.4 / 1.4;
+  function viewOf({ width, height, page = height, yaw = 0, tilt: least = TILT, rim }) {
+    // Side on a long nest is seen from a little higher up, so that it doesn't get so narrow
+    const c = cos(yaw), s = sin(yaw), tilt = least ? least - 0.2 * s * s * max(0, min(1, (height / width - 1) / 0.6)) : 0, ct = cos(tilt), st = sin(tilt), a = width / 2, b = height / 2, q = 2.4 / 1.4;
     const span = (u, v) => ((a * abs(u)) ** q + (b * abs(v)) ** q) ** (1 / q), high = rim && tilt ? rimHeight(rim) : 0;
     // Turned, it leaves her some room at the sides
     const zoom = tilt ? min(1, (mix(1.03, 0.95, min(1, 2 * s * s)) * a) / span(c, s), (0.48 * page) / (span(s, c) * ct + (high * st) / 2)) : 1;
@@ -336,6 +337,134 @@
   }
   const liftOf = (piece, i, rim) => mix(5, LIFT.piece, smooth((groundAt(rim, piece.px, piece.py) / rimHeight(rim)) * 1.6)) + (piece.kind === 'berries' ? 7 : 0) + min(9, i * 0.7);
 
+  /* ---------- finds: thin sheets that lie on whatever is under them ---------- */
+  // How high everything stands, on the page's own clock: a grid of the highest thing over each little square
+  const CELL = 4, ROUND = 60;
+  function heightField(width, height) {
+    const across = ceil((width + ROUND * 2) / CELL), down = ceil((height + ROUND * 2) / CELL), high = new Float32Array(across * down).fill(-8), whose = new Int16Array(across * down).fill(-1);
+    const field = {
+      across, down, high, whose, now: -1, top: -8,       // whose: which find is on top there, -1 for the nest itself. now: who is being put down
+      put(x, y, z) { const i = floor((x + ROUND) / CELL), j = floor((y + ROUND) / CELL); if (i >= 0 && j >= 0 && i < across && j < down) { const k = j * across + i; if (z > high[k]) { high[k] = z; whose[k] = field.now; if (z > field.top) field.top = z; } } },
+      at(x, y) { const i = floor((x + ROUND) / CELL), j = floor((y + ROUND) / CELL); return i >= 0 && j >= 0 && i < across && j < down ? high[j * across + i] : -8; },
+      copy() { const more = heightField(width, height); more.high.set(high); more.whose.set(whose); more.top = field.top; return more; },
+      // The first thing in the way of someone looking at a spot of the page: { x, y, z, who }, or null for past the nest
+      sight(view, X, Y) {
+        for (let z = field.top + 1.5; z > -8; z -= 1.5) {
+          const p = view.unproject(X, Y, z), i = floor((p.x + ROUND) / CELL), j = floor((p.y + ROUND) / CELL);
+          if (i >= 0 && j >= 0 && i < across && j < down && high[j * across + i] >= z) return { x: p.x, y: p.y, z, who: whose[j * across + i] };
+        }
+        return null;
+      },
+      // Everything a solid shape covers: along the sides of its triangles, and across the ones with room inside
+      add({ points, index }, lift = 0) {
+        for (let t = 0; t < index.length; t += 3) {
+          const a = index[t] * 13, b = index[t + 1] * 13, c = index[t + 2] * 13, ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], vx = points[c] - points[a], vy = points[c + 1] - points[a + 1];
+          if (abs(ux * vy - uy * vx) < CELL * CELL) continue;
+          const n = ceil(max(abs(ux), abs(uy), abs(vx), abs(vy), abs(ux - vx), abs(uy - vy)) / CELL * 1.4);
+          for (let i = 1; i < n; i++) for (let j = 1; i + j < n; j++) {
+            const u = i / n, v = j / n;
+            field.put(points[a] + ux * u + vx * v, -points[a + 1] - uy * u - vy * v, points[a + 2] + (points[b + 2] - points[a + 2]) * u + (points[c + 2] - points[a + 2]) * v + lift);
+          }
+        }
+        for (let t = 0; t < index.length; t += 3) for (let e = 0; e < 3; e++) {
+          const a = index[t + e] * 13, b = index[t + ((e + 1) % 3)] * 13;
+          if (a > b && e) continue;
+          const dx = points[b] - points[a], dy = points[b + 1] - points[a + 1], dz = points[b + 2] - points[a + 2], steps = ceil(max(abs(dx), abs(dy)) / CELL) || 1;
+          for (let k = 0; k < steps; k++) field.put(points[a] + (dx * k) / steps, -points[a + 1] - (dy * k) / steps, points[a + 2] + (dz * k) / steps + lift);
+        }
+      }
+    };
+    return field;
+  }
+
+  // Up to this long (px, on the nest) a find is a stiff chip. From the second on it is paper, and hangs over things.
+  const CHIP = 150, PAPER = 215, LEAN = 0.44, CHIP_THICK = 2.6, PAPER_THICK = 0.9;
+  // Lays a find down: { px, py, angle, scale, width, height, inside(u, v) } with inside true where there is something of it.
+  // Gives the height of a grid of spots over it, its thickness, and how much it is paper.
+  // `before` is how it lay last time: nothing under it has changed, nothing about it has.
+  function layDown(field, find, before = null) {
+    const w = find.width * find.scale, h = find.height * find.scale, long = max(w, h), paper = smooth((long - CHIP) / (PAPER - CHIP)), thick = mix(CHIP_THICK, PAPER_THICK, paper);
+    const nx = max(6, min(34, round(w / 7))), ny = max(6, min(34, round(h / 7))), n = (nx + 1) * (ny + 1), a = (find.angle * PI) / 180, ca = cos(a), sa = sin(a);
+    const X = new Float32Array(n), Y = new Float32Array(n), under = new Float32Array(n).fill(-1e3), z = new Float32Array(n);
+    let sx = 0, sy = 0, sz = 0, many = 0;
+    for (let j = 0, i = 0; j <= ny; j++) for (let k = 0; k <= nx; k++, i++) {
+      const u = k / nx, v = j / ny, dx = (u - 0.5) * w, dy = (v - 0.5) * h;
+      X[i] = find.px + dx * ca - dy * sa; Y[i] = find.py + dx * sa + dy * ca;
+      if (!find.inside(u, v)) continue;
+      let top = -8;
+      for (const [ex, ey] of [[0, 0], [-CELL, 0], [CELL, 0], [0, -CELL], [0, CELL]]) top = max(top, field.at(X[i] + ex, Y[i] + ey));
+      under[i] = top; sx += X[i]; sy += Y[i]; sz += top; many++;
+    }
+    if (before && before.under.length === n && before.under.every((v, i) => v === under[i])) return before;
+    if (!many) return { under, nx, ny, X, Y, z, thick, paper, centre: 0, gx: 0, gy: 0 };
+    // Stiff, it leans the way the ground does and rests on what sticks up most
+    const mx = sx / many, my = sy / many, mz = sz / many;
+    let xx = 1, yy = 1, xy = 0, xz = 0, yz = 0;
+    for (let i = 0; i < n; i++) if (under[i] > -900) { const x = X[i] - mx, y = Y[i] - my, q = under[i] - mz; xx += x * x; yy += y * y; xy += x * y; xz += x * q; yz += y * q; }
+    const det = xx * yy - xy * xy || 1;
+    let gx = (xz * yy - yz * xy) / det, gy = (yz * xx - xz * xy) / det;
+    const steep = hypot(gx, gy); if (steep > LEAN) { gx *= LEAN / steep; gy *= LEAN / steep; }
+    const over = [];
+    for (let i = 0; i < n; i++) if (under[i] > -900) over.push(under[i] - mz - gx * (X[i] - mx) - gy * (Y[i] - my));
+    over.sort((p, q) => p - q);
+    const rest = mz + over[floor((over.length - 1) * 0.985)] + 0.6;
+    for (let i = 0; i < n; i++) z[i] = rest + gx * (X[i] - mx) + gy * (Y[i] - my);
+    // A stiff one is flat, so its corners say it all
+    if (paper <= 0.01) {
+      const corner = [0, nx, ny * (nx + 1), n - 1], four = (A) => Float32Array.from(corner, (i) => A[i]);
+      return { under, nx: 1, ny: 1, X: four(X), Y: four(Y), z: four(z), thick, paper: 0, centre: rest + gx * (find.px - mx) + gy * (find.py - my), gx, gy };
+    }
+    {
+      // Paper sinks until something holds it up, and won't crease sharply
+      const p = Float32Array.from(z), row = nx + 1;
+      for (let round_ = 0; round_ < 90; round_++) {
+        let most = 0;
+        for (let j = 0, i = 0; j <= ny; j++) for (let k = 0; k <= nx; k++, i++) {
+          const l = k ? p[i - 1] : 2 * p[i] - p[i + 1], r = k < nx ? p[i + 1] : 2 * p[i] - p[i - 1], t = j ? p[i - row] : 2 * p[i] - p[i + row], b = j < ny ? p[i + row] : 2 * p[i] - p[i - row];
+          const now = max(under[i] + 0.8, mix(p[i], (l + r + t + b) / 4, 0.8) - 0.28);
+          most = max(most, abs(now - p[i]));
+          p[i] = now;
+        }
+        if (most < 0.05) break;
+      }
+      const flat = Float32Array.from(p);
+      for (let j = 1; j < ny; j++) for (let k = 1; k < nx; k++) { const i = j * row + k; p[i] = max(flat[i] * 0.4 + (flat[i - 1] + flat[i + 1] + flat[i - row] + flat[i + row]) * 0.15, under[i] - 1); }
+      for (let i = 0; i < n; i++) z[i] = mix(z[i], p[i], paper);
+    }
+    return { under, nx, ny, X, Y, z, thick, paper, centre: z[(ny >> 1) * (nx + 1) + (nx >> 1)], gx, gy };
+  }
+  // The next find lies on this one
+  function coverWith(field, sheet, inside) {
+    const { nx, ny, X, Y, z, thick } = sheet, row = nx + 1, down = ny * row, S = max(1, ceil(hypot(X[nx] - X[0], Y[nx] - Y[0]) / nx / 2.8)), T = max(1, ceil(hypot(X[down] - X[0], Y[down] - Y[0]) / ny / 2.8));
+    for (let j = 0; j < ny; j++) for (let k = 0; k < nx; k++) for (let s = 0; s < S; s++) for (let t = 0; t < T; t++) {
+      const u = s / S, v = t / T, i = j * row + k;
+      if (!inside((k + u) / nx, (j + v) / ny)) continue;
+      const at = (A) => mix(mix(A[i], A[i + 1], u), mix(A[i + row], A[i + row + 1], u), v);
+      field.put(at(X), at(Y), at(z) + thick);
+    }
+  }
+  // As triangles: the same sheet a few times over, one just above the other, which makes its cut edge.
+  // place 3, normal 3, across and down 2, how far up its thickness 1
+  function sheetMesh({ nx, ny, X, Y, z, thick, paper }) {
+    const row = nx + 1, n = row * (ny + 1), layers = paper > 0.6 ? 2 : 5, points = new Float32Array(n * layers * 9), index = new Uint32Array(nx * ny * 6 * layers);
+    let o = 0, c = 0;
+    for (let s = 0; s < layers; s++) {
+      const up = s / (layers - 1);
+      for (let j = 0, i = 0; j <= ny; j++) for (let k = 0; k <= nx; k++, i++) {
+        const l = k ? i - 1 : i, r = k < nx ? i + 1 : i, t = j ? i - row : i, b = j < ny ? i + row : i;
+        const ax = X[r] - X[l], ay = Y[r] - Y[l], az = z[r] - z[l], bx = X[b] - X[t], by = Y[b] - Y[t], bz = z[b] - z[t];
+        let mx = ay * bz - az * by, my = az * bx - ax * bz, mz = ax * by - ay * bx; const len = hypot(mx, my, mz) || 1; mx /= len; my /= len; mz /= len;
+        points[o++] = X[i] + mx * thick * up; points[o++] = -(Y[i] + my * thick * up); points[o++] = z[i] + mz * thick * up;
+        points[o++] = mx; points[o++] = -my; points[o++] = mz; points[o++] = k / nx; points[o++] = j / ny; points[o++] = up;
+      }
+      for (let j = 0; j < ny; j++) for (let k = 0; k < nx; k++) {
+        const i = s * n + j * row + k;
+        index[c++] = i; index[c++] = i + row; index[c++] = i + 1; index[c++] = i + 1; index[c++] = i + row; index[c++] = i + row + 1;
+      }
+    }
+    return { points, index };
+  }
+
   /* ---------- light ---------- */
   const COMMON = /* glsl */`
 precision highp float;
@@ -357,7 +486,7 @@ invariant gl_Position;
 attribute vec3 aColour;
 attribute vec4 aStuff;
 void main(){vW=(modelMatrix*vec4(position,1.)).xyz;vN=normal;vC=aColour;vM=aStuff;gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);}`;
-  const FRAGMENT = COMMON + /* glsl */`
+  const LIT_AND_OPEN = /* glsl */`
 float lit(vec3 w,vec3 N){
   vec4 p=uShadowM*vec4(w+N*.7+uKey*.5,1.);vec3 s=p.xyz*.5+.5;
   if(s.x<.001||s.y<.001||s.x>.999||s.y>.999)return 1.;
@@ -373,6 +502,8 @@ float open(vec3 w,float grain){
     float z=(1.-textureLod(tHigh,vec2((q.x-uPage.x)/uPage.z,1.+(q.y+uPage.y)/uPage.w),0.).r)*uCeiling-20.;
     o+=clamp((z-w.z-.6)/(d*1.1),0.,1.);}
   return 1.-o/28.;}
+`;
+  const FRAGMENT = COMMON + LIT_AND_OPEN + /* glsl */`
 void main(){
   vec3 V=uEye,N=normalize(vN);if(dot(N,V)<0.)N=-N;
   float grain=h21(gl_FragCoord.xy);
@@ -396,6 +527,36 @@ void main(){
   c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
   gl_FragColor=vec4(pow(c,vec3(1./2.2)),1.);}`;
 
+  const SHEET_VERTEX = COMMON + /* glsl */`
+invariant gl_Position;
+attribute vec2 aAt;
+attribute float aUp;
+varying vec2 vAt;
+varying float vUp;
+void main(){vW=(modelMatrix*vec4(position,1.)).xyz;vN=normal;vAt=aAt;vUp=aUp;gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);}`;
+  const SHEET = COMMON + /* glsl */`
+varying vec2 vAt;
+varying float vUp;
+uniform sampler2D tFace;
+uniform float uPaper;
+float edge(){float d=texture2D(tFace,vAt).a-.5;return clamp(d/max(fwidth(d),1e-4)+.5,0.,1.);}
+`;
+  const SHEET_PAINT = SHEET + LIT_AND_OPEN + /* glsl */`
+void main(){
+  vec3 V=uEye,N=normalize(vN);if(dot(N,V)<0.)N=-N;
+  vec4 t=texture2D(tFace,vAt);vec3 alb=pow(t.rgb,vec3(2.2));
+  float sh=lit(vW,N),ao=open(vW,h21(gl_FragCoord.xy)),nl=max(dot(N,uKey),0.)/uKey.z,nf=max(dot(N,uFillAt),0.);
+  float side=1.-smoothstep(.9,.99,vUp),rim=(1.-smoothstep(.0,.10,t.a-.5))*(1.-side);
+  // On level ground in the open it is just the colour it was clipped in
+  float L=.36*ao+.12*nf*ao+.60*min(nl,1.25)*sh*mix(.75,1.,ao);
+  vec3 c=alb*L*mix(1.,.62,side);
+  c=mix(c,c*1.12+.05*L,rim*(1.-uPaper));                        // the cut edge catches the light
+  c=mix(c,vec3(dot(alb,vec3(.3,.5,.2)))*L*.5+.16*L,side*.35);   // and shows what it is made of
+  // Plastic shines softly, paper hardly
+  vec3 H=normalize(uKey+V);
+  c+=mix(.10,.012,uPaper)*pow(max(dot(N,H),0.),mix(38.,9.,uPaper))*sh*(1.-side)*vec3(1.,.97,.9);
+  gl_FragColor=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.);}`;
+
   /* ---------- drawing ---------- */
   function create({ onError = (e) => console.warn('No 3D nest:', e), onBack = null } = {}) {
     const THREE = global.THREE, Nest = global.MagpieNest;
@@ -414,6 +575,16 @@ void main(){
     const plain = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader: COMMON + 'void main(){gl_FragColor=vec4(1.);}', side: THREE.DoubleSide });
     // Only fills in what is in front, for the light to be worked out where it shows
     const front = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader: COMMON + 'void main(){gl_FragColor=vec4(1.);}', side: THREE.DoubleSide, colorWrite: false });
+    // The same three for a find, which has its shape from its picture. Every find has its own, from these.
+    const sheetKinds = {
+      plain: { fragmentShader: SHEET + 'void main(){if(texture2D(tFace,vAt).a<.5)discard;gl_FragColor=vec4(1.);}' },
+      front: { fragmentShader: SHEET + 'void main(){float a=edge();if(a<=0.)discard;gl_FragColor=vec4(a);}', alphaToCoverage: true, colorWrite: false },
+      paint: { fragmentShader: SHEET_PAINT, depthFunc: THREE.EqualDepth, depthWrite: false }
+    };
+    function sheetMaterials(face, paper) {
+      const own = { ...uniforms, tFace: { value: face }, uPaper: { value: paper } };
+      return { own, ...Object.fromEntries(Object.entries(sheetKinds).map(([name, kind]) => [name, new THREE.ShaderMaterial({ uniforms: own, vertexShader: SHEET_VERTEX, side: THREE.DoubleSide, ...kind })])) };
+    }
     // Turns a loose piece's picture the right way up and its see-through edges into what a canvas wants
     const flip = new THREE.ShaderMaterial({
       uniforms: { t: { value: null } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
@@ -447,6 +618,7 @@ void main(){
     function heights(scene, [x, y, w, h], target) {
       const above = new THREE.OrthographicCamera(x, x + w, -y, -y - h, 0, CEILING); above.position.z = CEILING - 20; above.updateMatrixWorld();
       render(target, scene, above, plain);
+      if (scene === nest) withSheets(target, above, 'plain');
       return above;
     }
     // What the light sees, in a square that fits the box from any side
@@ -454,6 +626,7 @@ void main(){
       const far = hypot(w, h) / 2 + 40, sun = new THREE.OrthographicCamera(-far, far, far, -far, 0, far * 2 + 400), c = new THREE.Vector3(x + w / 2, -y - h / 2, 40);
       sun.position.copy(c).addScaledVector(key, far + 200); sun.up.set(0, abs(key.z) > 0.99 ? 1 : 0, abs(key.z) > 0.99 ? 0 : 1); sun.lookAt(c); sun.updateMatrixWorld();
       render(target, scene, sun, plain);
+      if (scene === nest) withSheets(target, sun, 'plain');
       uniforms.uShadowM.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
       uniforms.uBias.value = 1.1 / (sun.far - sun.near); uniforms.uReach.value = 0.65 / far;
     }
@@ -462,10 +635,24 @@ void main(){
     }
 
     /* ---- the nest on the page ---- */
-    const scene = new THREE.Scene(), laid = new Map(), eye = new THREE.OrthographicCamera();
-    scene.matrixWorldAutoUpdate = false; eye.matrixAutoUpdate = eye.matrixWorldAutoUpdate = false;
+    const nest = new THREE.Scene(), scene = nest, sheets = new THREE.Scene(), faces = new Map(), rests = new Map(), laid = new Map(), eye = new THREE.OrthographicCamera();
+    scene.matrixWorldAutoUpdate = sheets.matrixWorldAutoUpdate = false; eye.matrixAutoUpdate = eye.matrixWorldAutoUpdate = false;
     let woven = null, turn = 0, high = null, shadow = null, box = null, stirred = true, seen = null;
+    // The finds, in whichever of their three ways the nest is being drawn
+    function withSheets(target, cam, way) {
+      if (!sheets.children.length) return;
+      for (const m of sheets.children) m.material = m.userData[way];
+      R.setRenderTarget(target); R.render(sheets, cam);
+    }
+    const coats = new Map(), strip = (coat) => { for (const way of ['plain', 'front', 'paint']) coat[way].dispose(); };
+    let pile = null, onTop = [];          // how high everything stands with the finds in it, and which finds those are
     const clear = () => {
+      sheets.clear();
+      for (const g of shapes.values()) g.dispose();
+      shapes.clear(); lay.clear();
+      for (const f of faces.values()) f.dispose();
+      for (const c of coats.values()) strip(c);
+      faces.clear(); coats.clear(); rests.clear(); pile = null; onTop = [];
       for (const m of [...laid.values(), ...(woven ? woven.meshes : [])]) m.geometry.dispose();
       laid.clear(); scene.clear(); woven = seen = null; stirred = true;
     };
@@ -499,10 +686,60 @@ void main(){
       uniforms.uPage.value.set(...box); uniforms.tShadow.value = shadow.depthTexture; uniforms.tHigh.value = high.depthTexture;
       look(v);
       render(null, scene, eye, front);
+      withSheets(null, eye, 'front');
       render(null, scene, eye, null);
+      withSheets(null, eye, 'paint');
     }
 
-    async function draw(v, seed, pieces, latest = () => v) {
+    const lay = new Map(), shapes = new Map();      // how each find lay last, and the triangles of that
+    const insideOf = (face) => (u, v) => face.data[(min(face.h - 1, floor(v * face.h)) * face.w + min(face.w - 1, floor(u * face.w))) * 4 + 3] > 127;
+    const put = (field, f) => {
+      const [w, h] = woven.size, { face } = f, inside = insideOf(face);
+      const how = { px: (f.x ?? 0.5) * w, py: (f.y ?? 0.5) * h, angle: f.angle ?? 0, scale: f.scale ?? 1, width: face.width, height: face.height }, key = JSON.stringify(how), last = lay.get(f.id);
+      const sheet = layDown(field, { ...how, inside }, last && last.key === key && last.data === face.data ? last.sheet : null);
+      lay.set(f.id, { key, data: face.data, sheet });
+      rests.set(f.id, { z: sheet.centre + sheet.thick, gx: sheet.gx, gy: sheet.gy });
+      return { sheet, inside };
+    };
+    // The nest with its pieces, and then the finds in order, each on whatever is there by then
+    function heap(finds, each) {
+      const field = woven.field.copy();
+      for (const mesh of laid.values()) field.add(mesh.userData.parts, mesh.position.z);
+      finds.forEach((f, i) => { const { sheet, inside } = put(field, f); field.now = i; coverWith(field, sheet, inside); if (each) each(f, sheet); });
+      return field;
+    }
+    function layFinds(finds) {
+      sheets.clear();
+      const used = new Set(), now = new Set();
+      onTop = finds.map((f) => f.id);
+      pile = heap(finds, (f, sheet) => {
+        const { face } = f;
+        if (!faces.has(face.data)) {
+          const t = new THREE.DataTexture(new Uint8Array(face.data.buffer), face.w, face.h, THREE.RGBAFormat);
+          t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = min(8, R.capabilities.getMaxAnisotropy()); t.needsUpdate = true;
+          faces.set(face.data, t);
+        }
+        used.add(face.data);
+        let g = shapes.get(sheet);
+        if (!g) {
+          const { points, index } = sheetMesh(sheet), all = new THREE.InterleavedBuffer(points, 9);
+          g = new THREE.BufferGeometry();
+          [['position', 3, 0], ['normal', 3, 3], ['aAt', 2, 6], ['aUp', 1, 8]].forEach(([name, n, from]) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(all, n, from)));
+          g.setIndex(new THREE.BufferAttribute(index, 1));
+          shapes.set(sheet, g);
+        }
+        now.add(sheet);
+        const m = new THREE.Mesh(g); if (!coats.has(f.id)) coats.set(f.id, sheetMaterials(null, 0));
+        m.userData = coats.get(f.id); m.userData.own.tFace.value = faces.get(face.data); m.userData.own.uPaper.value = sheet.paper;
+        sheets.add(m);
+      });
+      for (const [sheet, g] of shapes) if (!now.has(sheet)) { g.dispose(); shapes.delete(sheet); }
+      for (const id of lay.keys()) if (!onTop.includes(id)) lay.delete(id);
+      for (const [id, coat] of coats) if (!onTop.includes(id)) { strip(coat); coats.delete(id); }
+      for (const [key, t] of faces) if (!used.has(key)) { t.dispose(); faces.delete(key); }
+    }
+
+    async function draw(v, seed, pieces, finds = [], latest = () => v) {
       const { width: w, height: h } = v, mine = ++turn, key = `${w}x${h} ${seed}`, stale = () => mine !== turn;
       await ready;
       if (stale()) return false;
@@ -515,7 +752,9 @@ void main(){
           step = building.next();
         }
         clear();
-        woven = { key, rim: step.value.rim, meshes: step.value.patches.map(solid) };
+        const field = heightField(w, h);
+        for (const patch of step.value.patches) field.add(patch);
+        woven = { key, field, size: [w, h], rim: step.value.rim, meshes: step.value.patches.map(solid) };
         scene.add(...woven.meshes);
       }
       const now = new Set();
@@ -523,11 +762,12 @@ void main(){
         const piece = { ...p, px: (p.x ?? 0.5) * w, py: (p.y ?? 0.5) * h }, id = JSON.stringify([p.kind, p.seed, p.x, p.y, p.angle, p.scale]);
         if (now.has(id)) return;
         now.add(id);
-        if (!laid.has(id)) { laid.set(id, solid(buildPiece(Nest, piece, woven.rim))); scene.add(laid.get(id)); }
+        if (!laid.has(id)) { const parts = buildPiece(Nest, piece, woven.rim), m = solid(parts); m.userData = { parts }; laid.set(id, m); scene.add(m); }
         const mesh = laid.get(id);
         mesh.position.z = liftOf(piece, i, woven.rim); mesh.updateMatrixWorld(true);
       });
       for (const [id, m] of laid) if (!now.has(id)) { m.geometry.dispose(); scene.remove(m); laid.delete(id); }
+      layFinds(finds);
       stirred = true;
       show(latest());
       // The first loose piece takes the graphics chip a moment to get ready for. Better now than when one is picked up.
@@ -570,7 +810,7 @@ void main(){
     const ready = (async () => {
       const first = new THREE.Scene(), out = clay();
       out.ball(0, 0, 0, 1, [1, 1, 1]);
-      const parts = out.parts(), meshes = [paint, plain, front].map((material) => { const m = solid(parts); m.material = material; first.add(m); return m; });
+      const parts = out.parts(), coat = sheetMaterials(null, 0), meshes = [paint, plain, front, coat.plain, coat.front, coat.paint].map((material) => { const m = solid(parts); m.material = material; first.add(m); return m; });
       try { await R.compileAsync(first, anywhere); } catch (e) { onError(e); }
       meshes.forEach((m) => m.geometry.dispose());
     })();
@@ -583,10 +823,19 @@ void main(){
       turn(v, moving) { if (woven && !gl.isContextLost()) safely(() => show(v, moving)); },
       sprite: (...a) => safely(() => (gl.isContextLost() ? null : sprite(...a)), null),
       away: () => gl.isContextLost(),      // the graphics chip is gone for now; onBack tells when it is back
+      // How high the middle of a find lies, once it is in the drawing
+      // { z, gx, gy }: how high its middle is and how steeply it leans
+      restOf: (id) => rests.get(id),
+      // Works that out for a find that is about to be put down on top of the rest
+      settle(find) { if (pile) safely(() => put(pile, find)); return rests.get(find.id); },
+      // And for a whole new arrangement
+      plan(finds) { if (woven) safely(() => heap(finds)); },
+      // What is to be seen at a spot of the page: { x, y, z, id }, with id null for the nest itself. Null for past the nest.
+      at(v, X, Y) { const s = pile && pile.sight(v, X, Y); return s ? { x: s.x, y: s.y, z: s.z, id: onTop[s.who] ?? null } : null; },
       stats: () => ({ ease, triangles: R.info.render.triangles }),
       forget() { turn++; clear(); }
     };
   }
 
-  global.MagpieNest3D = { create, viewOf, groundAt, rimHeight, buildNest, buildPiece, liftOf, PAD, KEY, TILT };
+  global.MagpieNest3D = { create, viewOf, groundAt, rimHeight, buildNest, buildPiece, liftOf, heightField, layDown, coverWith, sheetMesh, PAD, KEY, TILT };
 })(typeof window !== 'undefined' ? window : globalThis);
