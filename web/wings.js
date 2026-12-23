@@ -58,11 +58,11 @@
   }
 
   // The first corner where she fits on screen, or failing that the roomiest. `held` is the one she already
-  // has hold of, which she keeps if she can.
-  function bestCorner(centre, w, h, degrees, scale, box, reach = FULL, held = -1, room = 44, stance = pose) {
+  // has hold of, which she keeps if she can. `lie`: how the thing is seen, if not from straight above.
+  function bestCorner(centre, w, h, degrees, scale, box, reach = FULL, held = -1, room = 44, stance = pose, lie = (p) => p) {
     let best = 0, bestSpill = Infinity;
     for (const i of held < 0 ? [0, 1, 2, 3] : [held, 0, 1, 2, 3]) {
-      const { body } = stance(centre, corner(centre, w, h, degrees, scale, i, reach));
+      const p = lie(corner({ x: 0, y: 0 }, w, h, degrees, scale, i, reach)), { body } = stance(centre, { x: centre.x + p.x, y: centre.y + p.y });
       const spill = Math.max(0, box.left + room - body.x, body.x - box.right + room, box.top + room - body.y, body.y - box.bottom + room);
       if (spill === 0) return i;
       if (spill < bestSpill) { best = i; bestSpill = spill; }

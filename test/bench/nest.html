@@ -1,15 +1,16 @@
 <!DOCTYPE html>
 <!-- A bench for looking at the nest on its own: serve the repo root and open /test/bench/nest.html -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nest bench</title>
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#0D1526}canvas{position:absolute;left:0;top:0;width:100%;height:100%}#loose{position:absolute;inset:0}#loose canvas{position:static;width:auto;height:auto;zoom:.5}</style></head>
-<body><canvas id="nest"></canvas><div id="loose"></div>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0D1526}canvas{position:absolute;left:0;top:0;width:100%;height:100%}#nest{position:absolute;inset:0}#loose{position:absolute;inset:0}#loose canvas{position:static;width:auto;height:auto;zoom:.5}</style></head>
+<body><div id="nest"></div><div id="loose"></div>
 <script src="../../web/bird/three.min.js"></script><script src="../../web/nest.js"></script><script src="../../web/nest3d.js"></script>
 <script>
-const q = new URLSearchParams(location.search), renderer = new THREE.WebGLRenderer({ alpha: true });
-renderer.setClearColor(0, 0);
-const nest3d = MagpieNest3D.create(renderer), kinds = MagpieNest.kinds, w = innerWidth, h = innerHeight;
+const q = new URLSearchParams(location.search);
+const nest3d = MagpieNest3D.create(), kinds = MagpieNest.kinds, w = innerWidth, h = innerHeight, rim = MagpieNest.rimShape(w, h);
+const view = (yaw = 0) => MagpieNest3D.viewOf({ width: w, height: h, yaw, rim });
+document.getElementById('nest').append(nest3d.canvas);
 let pieces = [];
 if (q.has('pieces')) kinds.forEach((kind, i) => pieces.push({ kind, seed: i * 31 + 4, ...MagpieNest.rimSpot(pieces, w, h, MagpieNest.seeded(i)) }));
 if (q.has('loose')) for (const kind of kinds) for (let s = 0; s < 4; s++) document.getElementById('loose').append(nest3d.sprite(kind, s * 7 + 1));
-else (async () => { const t = performance.now(); for (let i = 0; i < 4; i++) { const a = performance.now(); await nest3d.draw(document.getElementById('nest'), w, h, MagpieNest.hash(q.get('id') || 'nest-main'), pieces); console.log(`drawn in ${Math.round(performance.now() - a)} ms`); } document.title = 'ready'; })();
+else (async () => { const t = performance.now(); for (let i = 0; i < 4; i++) { const a = performance.now(); await nest3d.draw(view(), MagpieNest.hash(q.get('id') || 'nest-main'), pieces); console.log(`drawn in ${Math.round(performance.now() - a)} ms`); } if (q.has('turn')) for (let a = 0; a < 6.3; a += 0.05) { await new Promise(requestAnimationFrame); nest3d.turn(view(a), true); } document.title = 'ready'; })();
 </script></body></html>

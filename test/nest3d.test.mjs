@@ -69,3 +69,32 @@ test('a clipped picture keeps its shape inside its box', () => {
   near(at.x, 0, 1e-9);
   near(at.y, 48, 1e-9);
 });
+
+test('a place in the nest and its place on the page lead to each other, however it is turned', () => {
+  for (const [width, height, page] of [[390, 790, 690], [1280, 640, 640]]) for (let yaw = -4; yaw < 7; yaw += 0.7) {
+    const rim = Nest.rimShape(width, height), view = Solid.viewOf({ width, height, page, yaw, rim });
+    for (const [kx, ky] of [[0.5, 0.5], [0.2, 0.3], [0.8, 0.7], [0.5, 0.06], [0.94, 0.5]]) {
+      const x = kx * width, y = ky * height, p = view.project(x, y, 30), back = view.unproject(p.x, p.y, 30);
+      near(back.x, x, 1e-6); near(back.y, y, 1e-6);
+      // And found again from the page alone, though the nest is not flat
+      const q = view.project(x, y, view.ground(x, y) + 12), found = view.find(q.x, q.y, 12), again = view.project(found.x, found.y, view.ground(found.x, found.y) + 12);
+      near(again.x, q.x, 1.5); near(again.y, q.y, 1.5);
+    }
+  }
+});
+
+test('all of the nest stays on the page while it turns', () => {
+  for (const [width, height, page] of [[390, 790, 690], [800, 1100, 960], [1280, 640, 640]]) for (let yaw = 0; yaw < 6.3; yaw += 0.2) {
+    const rim = Nest.rimShape(width, height), view = Solid.viewOf({ width, height, page, yaw, rim });
+    for (let t = 0; t < 6.3; t += 0.2) {
+      const on = Nest.rimPoint(rim, t), p = view.project(on.x, on.y, view.ground(on.x, on.y));
+      assert.ok(p.x > -2 && p.x < width + 2 && p.y > -2 && p.y < page + 2, `${p.x} ${p.y}`);
+    }
+  }
+});
+
+test('seen from straight above nothing moves', () => {
+  const view = Solid.viewOf({ width: 390, height: 690, tilt: 0 });
+  near(view.project(20, 600, 40).x, 20, 1e-9); near(view.project(20, 600, 40).y, 600, 1e-9);
+  near(view.find(20, 600).y, 600, 1e-9);
+});

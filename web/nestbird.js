@@ -33,8 +33,8 @@
     <path d="M15.5 32h9v4h-9zM17 36h6v55a3 3 0 0 1-6 0zM23 72h11v6h-4v4h4v7H23z" fill="url(#kb)"/></svg>`;
 
   // layer: where she is drawn. place(): where she belongs when nobody needs her, { id, x, y, facing, size, key },
-  // or null for off the page. onFrame(where) runs whenever she has moved.
-  function create({ layer, place, still, onEvent, onFrame }) {
+  // or null for off the page. above(): from how high the nest is seen, so she is seen the same. onFrame(where) runs whenever she has moved.
+  function create({ layer, place, still, above = () => 0, onEvent, onFrame }) {
     const bird = global.Magpie3D && global.Magpie3D.create({ layer, size: SIZE, still, onEvent, frame: onFrame });
     if (!bird) return null;
     // Her bill keeps time with the recording that plays
@@ -85,7 +85,7 @@
           job.feet = footing(before, t, performance.now());
           if (before && before.stand !== job.feet.stand) later(() => bird.hold(target, { stand: job.feet.stand }));
         }
-        return { x: t.x, y: t.y, facing: t.flip === undefined ? undefined : t.flip ? 'right' : 'left', size: SIZE };
+        return { x: t.x, y: t.y, facing: t.flip === undefined ? undefined : t.flip ? 'right' : 'left', size: SIZE, above: above() };
       };
       const going = hold ? bird.hold(target, { stand })
         : take ? bird.grab(target, take, { near })
@@ -108,7 +108,7 @@
       if (task) return;
       const spot = place();
       if (at === undefined || (spot ? spot.id : 'out') !== at) settle();
-      else if (spot && (Math.abs(spot.x - perch.x) > 0.5 || Math.abs(spot.y - perch.y) > 0.5)) {
+      else if (spot && (Math.abs(spot.x - perch.x) > 0.5 || Math.abs(spot.y - perch.y) > 0.5 || (spot.turn || 0) !== (perch.turn || 0))) {
         Object.assign(perch, spot);
         bird.lookAt(null);   // wakes her, and she keeps her feet on it
       }

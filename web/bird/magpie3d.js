@@ -4,7 +4,9 @@
 //   if (!bird) ...                      no WebGL 2 here: keep the drawn magpie
 //
 // All points are CSS pixels inside `layer`. A target is a point or a function that returns one, asked again
-// every frame, so it may move under a finger: { x, y, facing?: 'left' | 'right', size? }. A function that
+// every frame, so it may move under a finger: { x, y, facing?: 'left' | 'right', size?, above?, turn? }.
+// above: from how high she is seen, in radians, kept until told otherwise. turn: how far what she stands on has
+// been turned clockwise, in radians; she goes round with it. A function that
 // returns null means the thing is gone, and she lets the errand go.
 //
 //   bird.sit(target)                    there at once, feet on the point
@@ -96,7 +98,7 @@
     yaw: [SIDE, 11, 1], pitch: [-0.74, 11, 0.8], roll: [0, 9, 1], fold: [1, 15, 1], amp: [0, 16, 1], mean: [0.3, 14, 1],
     spread: [0.04, 13, 1], tailPitch: [0, 17, 0.45], tailYaw: [0, 15, 0.6], tailBend: [0, 12, 1],
     gaze: [-0.24, 42, 1], neckYaw: [0, 42, 1], neckRoll: [0, 36, 1], reach: [0, 24, 1], jaw: [0, 60, 1],
-    puff: [0.2, 9, 1], ruffle: [0, 14, 1], legs: [1, 13, 1], grip: [1, 18, 1], crouch: [0, 19, 0.62], blink: [0, 70, 1], hug: [0, 11, 1]
+    puff: [0.2, 9, 1], ruffle: [0, 14, 1], legs: [1, 13, 1], grip: [1, 18, 1], crouch: [0, 19, 0.62], blink: [0, 70, 1], hug: [0, 11, 1], above: [0, 7, 1]
   };
   const NECK_EASY = 0.85;   // how far her neck bends down before her body goes with it
   const JAW_HOLD = 0.085;   // the gap a held thing leaves
@@ -134,6 +136,7 @@
     el.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;will-change:transform';
     canvas.style.cssText = 'position:absolute;display:block';
     el.appendChild(canvas); layer.appendChild(el); }
+    let height = 0, turned = null;      // how high she is seen from, and how far her perch has been turned
     const pageW = () => page?.width || layer?.clientWidth || global.innerWidth || 400, pageH = () => page?.height || layer?.clientHeight || global.innerHeight || 800;
 
     const scene = new THREE.Scene(), body = Model.create({ sparse: light_ ? 1.5 : 1 }), cam = new THREE.PerspectiveCamera(10, 1, 1, 60); scene.add(body.root);
@@ -146,7 +149,7 @@
     let dice = (seed % 2147483646) + 1; const rnd = () => (dice = (dice * 16807) % 2147483647) / 2147483647, between = (a, b) => a + (b - a) * rnd();
 
     const P = Model.restPose(), S = {}, T = {}; for (const [k, [x]] of Object.entries(PARTS)) { S[k] = { x, v: 0 }; T[k] = x; }
-    const quat = new THREE.Quaternion(), inv = new THREE.Quaternion(), eu = new THREE.Euler(), mid = V(0, 0, 0), v3 = V(0, 0, 0), neg = V(0, 0, 0), ORIGIN = V(0, 0, 0), M4 = new THREE.Matrix4();
+    const quat = new THREE.Quaternion(), lean = new THREE.Quaternion(), AXIS = V(1, 0, 0), inv = new THREE.Quaternion(), eu = new THREE.Euler(), mid = V(0, 0, 0), v3 = V(0, 0, 0), neg = V(0, 0, 0), ORIGIN = V(0, 0, 0), M4 = new THREE.Matrix4();
 
     let mode = 'away';                  // away, stand, spring (about to leap), air
     let by = 'feet';                    // the part of her the errand is about: feet or bill
@@ -184,7 +187,7 @@
     function fly(target, opts) { const p = begin(target, { by: 'bill', quick: false, ...opts }); if (job) { if (still()) settleNow(); else leap(); } return p; }
     function settleNow() {              // less motion: simply there
       const j = job, g = point(j.target); face = g.facing ? (g.facing === 'left' ? -1 : 1) : face; by = j.by; mode = 'stand'; if (by === 'feet') foot = { ...g }; else placeFoot(g);
-      for (const [k, [x]] of Object.entries(PARTS)) { S[k].x = T[k] = x; S[k].v = 0; } S.yaw.x = T.yaw = face * SIDE;
+      for (const [k, [x]] of Object.entries(PARTS)) { S[k].x = T[k] = x; S[k].v = 0; } S.yaw.x = T.yaw = face * SIDE - (g.turn || 0); height = g.above ?? height; S.above.x = T.above = height; turned = g.turn ?? null;
       a = { x: g.x, y: g.y, vx: 0, vy: 0, cx: 0, cy: 0 }; w = 1; j.there = true; j.keep = by === 'bill'; dirty = true; j.onThere?.(); j.done(true);
     }
 
@@ -233,7 +236,7 @@
       const over = T.gaze - T.pitch - NECK_EASY; if (over > 0) T.pitch += over * 0.8;
     }
     function lookTo(g) {
-      const b = where().bill, dx = (g.x - b.x) / size, dy = (g.y - b.y) / size, ahead = dx * face;
+      const b = where().bill, dx = (g.x - b.x) / size, dy = (g.y - b.y) / size, face = sin(S.yaw.x) < 0 ? -1 : 1, ahead = dx * face;
       // straight ahead she tips her bill at it; off to the side she turns one eye to it
       const turn = ahead > 0.15 ? 0 : -face * lerp(0.4, 1.05, ramp(-ahead, 0, 0.9));
       T.neckYaw = turn; T.gaze = clamp(atan2(dy, max(0.35, abs(dx))), -0.75, 0.9); T.neckRoll = clamp(dy * 0.35, -0.35, 0.35) * -face * (turn ? 1 : 0.3);
@@ -259,11 +262,11 @@
 
     /* ---------- where things are ---------- */
     function turnBody() {
-      quat.setFromEuler(eu.set(S.pitch.x, S.yaw.x, S.roll.x, 'YXZ')); mid.set(0, 0, MIDDLE).applyQuaternion(quat);
+      lean.setFromAxisAngle(AXIS, S.above.x); quat.setFromEuler(eu.set(S.pitch.x, S.yaw.x, S.roll.x, 'YXZ')).premultiply(lean); mid.set(0, 0, MIDDLE).applyQuaternion(quat);
     }
     // A point on her, from the middle of her box, in px. p is relative to her body's origin and already turned
     function onPage(p) { const z = p.z - mid.z, f = FAR / (FAR - z) * unit(); return { x: (p.x - mid.x) * f, y: -(p.y - mid.y) * f }; }
-    function feetFrom(out = v3) { const y = S.yaw.x; return out.set(sin(y) * 0.08, -(STAND - 0.30 * S.crouch.x), cos(y) * 0.08); }
+    function feetFrom(out = v3) { const y = S.yaw.x; return out.set(sin(y) * 0.08, -(STAND - 0.30 * S.crouch.x), cos(y) * 0.08).applyQuaternion(lean); }
     function billFrom() { body.setRoot(ORIGIN, quat); return body.bill(P, v3); }
     const partAt = (part) => part === 'body' ? onPage(ORIGIN) : onPage(part === 'bill' ? billFrom() : feetFrom());
     function placeFoot(g) {             // where to stand so that her bill is at g
@@ -314,6 +317,14 @@
         airPose(dt, goal, away0);
         flapOn(dt, quick);
       }
+      // Seen from where the thing she is at is seen from, and turned as far as it has been
+      if (goal && goal.above !== undefined) height = goal.above; T.above = height;
+      if (goal && goal.turn !== undefined && by === 'feet') {
+        if (mode === 'stand') { T.yaw -= goal.turn; if (turned !== null) S.yaw.x -= goal.turn - turned; }
+        else T.yaw -= atan2(sin(goal.turn), cos(goal.turn)) * (1 - ramp(hypot(goal.x - a.x, goal.y - a.y), size * 0.3, size * 1.5));
+        turned = mode === 'stand' ? goal.turn : null;
+      } else turned = null;
+      T.yaw += TAU * Math.round((S.yaw.x - T.yaw) / TAU);      // the short way round
       blinkNow(dt); callNow(dt);
       for (const [k, [, q, z]] of Object.entries(PARTS)) spring(S[k], T[k], act && k !== 'tailPitch' ? max(q, 26) : q, dt, z);
       turnBody(); fillPose(dt);
@@ -405,7 +416,10 @@
     /* ---------- drawing ---------- */
     function fit() {
       boxPx = Math.ceil(size * BOX); pr = pr || 1; const want = (ratio || min(global.devicePixelRatio || 1, sharp)) * scaleDown;
-      if (canvas.width !== Math.floor(boxPx * want) || pr !== want) { pr = want; R.setPixelRatio(pr); R.setSize(boxPx, boxPx, own); }
+      // A little smaller for a while is no reason for a new canvas: she is only shown smaller
+      const need = Math.floor(boxPx * want), have = canvas.width;
+      if (pr !== want || (own ? need > have || need < have * 0.4 : need !== have)) { pr = want; R.setPixelRatio(pr); R.setSize(boxPx, boxPx, own); }
+      if (own) canvas.style.width = canvas.style.height = `${boxPx}px`;
       if (own) canvas.style.left = canvas.style.top = `${-boxPx / 2}px`; dirty = true;
     }
     let scaleDown = 1, busyTill = 0;
@@ -417,8 +431,8 @@
       const s = 1; body.setRoot(neg.copy(mid).multiplyScalar(-1), quat, s);
       if (S.legs.x > 0.01) {
         M4.copy(body.root.matrix).invert(); P.rootInvQ = inv.copy(quat).invert(); const y = S.yaw.x, u = unit();
-        P.toeDir = V(sin(y), 0, cos(y)); const fx = (foot.x + slip.x * (mode === 'stand' ? 1 : 0) - mm.x) / u, fy = -(foot.y + (mode === 'stand' ? hop.y + slip.y : 0) - mm.y) / u, fz = cos(y) * 0.08 - mid.z;
-        P.feet = [1, -1].map((k) => V(fx + cos(y) * 0.155 * k, fy, fz - sin(y) * 0.155 * k).applyMatrix4(M4)); P.feet.push(clamp(S.legs.x, 0, 1), clamp(S.grip.x, 0, 1));
+        P.toeDir = V(sin(y), 0, cos(y)).applyQuaternion(lean); P.down = V(0, -1, 0).applyQuaternion(lean); const fx = (foot.x + slip.x * (mode === 'stand' ? 1 : 0) - mm.x) / u, fy = -(foot.y + (mode === 'stand' ? hop.y + slip.y : 0) - mm.y) / u, fz = feetFrom().z - mid.z;
+        P.feet = [1, -1].map((k) => V(cos(y) * 0.155 * k, 0, -sin(y) * 0.155 * k).applyQuaternion(lean).add(v3.set(fx, fy, fz)).applyMatrix4(M4)); P.feet.push(clamp(S.legs.x, 0, 1), clamp(S.grip.x, 0, 1));
       } else P.feet = null;
       body.pose(P);
       LIT.uTime.value = time; LIT.uKey.value.set(...light.key).normalize(); LIT.uMoon.value.copy(LIT.uKey.value); LIT.uFill.value.set(...light.fill).normalize(); LIT.uKeyCol.value.setRGB(...light.keyColor); LIT.uFillCol.value.setRGB(...light.fillColor); LIT.uAmb.value.setRGB(...light.ambient); LIT.uSheen.value = light.sheen;
@@ -468,10 +482,10 @@
     function holdStill() {
       const g = job ? point(job.target) : null; if (job && !g) finish(false);
       if (job && !job.there) settleNow();
-      if (g) { if (job && by === 'bill') placeFoot(g); else foot = { x: g.x, y: g.y }; if (g.facing) { face = g.facing === 'left' ? -1 : 1; S.yaw.x = face * SIDE; } }
+      if (g) { if (job && by === 'bill') placeFoot(g); else foot = { x: g.x, y: g.y }; if (g.facing) { face = g.facing === 'left' ? -1 : 1; S.yaw.x = face * SIDE - (g.turn || 0); } height = g.above ?? height; S.above.x = height; }
       if (calling) { calling.done(true); calling = null; } for (const q of [act, ...queue]) if (q) { for (const [, e] of q.at || []) if (e === 'open') q.onOpen?.(); q.done(true); } act = null; queue = [];
       S.jaw.x = loot ? JAW_HOLD : 0; turnBody(); fillPose(0); const o = partAt('feet'); mm = { x: foot.x - o.x, y: foot.y - o.y }; slip.x = slip.y = hop.y = 0;
-      const key = `${mm.x.toFixed(1)},${mm.y.toFixed(1)},${Boolean(loot)}`; if (dirty || key !== at0) { dirty = false; at0 = key; draw(); }
+      const key = `${mm.x.toFixed(1)},${mm.y.toFixed(1)},${Boolean(loot)},${S.yaw.x.toFixed(2)}`; if (dirty || key !== at0) { dirty = false; at0 = key; draw(); }
     }
     function wakeUp() { if (own) el.style.display = mode === 'away' ? 'none' : ''; rise(); if (own && !raf && shown && mode !== 'away') { last = performance.now(); raf = global.requestAnimationFrame(tick); } dirty = true; }
     canvas.addEventListener?.('webglcontextrestored', () => { dirty = true; });
@@ -518,8 +532,6 @@
       light(o) { Object.assign(light, o); wakeUp(); },
       show(on = true) { shown = on; if (own) el.style.visibility = on ? '' : 'hidden'; if (loot?.dom) loot.node.style.visibility = on ? '' : 'hidden'; if (on) wakeUp(); },
       where, position: () => where().bill,
-      // The page has one WebGL context. nest3d.js borrows it now and then to draw into targets of its own.
-      get renderer() { return R; },
       busy() { busyTill = performance.now() + 400; },   // slow frames just now are not her doing: she stays sharp
       get carrying() { return loot ? loot.node : null; }, get mode() { return mode; }, get size() { return size; },
       stats: () => ({ drawn, frameMs: avg, pixelRatio: pr, feathers: body.feathers, triangles: R.info.render.triangles }),

@@ -138,7 +138,7 @@
 
   // Hungry, she goes out and brings back something you flung out
   async function fetchFlungBack() {
-    if (!state.hungry || document.hidden || state.flight || state.held || state.building || tossUndoShowing()) return;
+    if (!state.hungry || document.hidden || turningNest() || state.flight || state.held || state.building || tossUndoShowing()) return;
     if (document.querySelector('.modal:not(.hidden)') || Math.random() > FETCH_CHANCE) return;
     const mine = (await MagpieStore.getFlung()).filter(({ find }) => find.nestId === state.activeNestId || !state.nests.some((n) => n.id === find.nestId));
     if (!mine.length) return;
@@ -178,7 +178,7 @@
 
   // Now and then she goes off a trinket and throws it out. Only ever something out of the hoard: see hoard.js.
   async function throwTrinketOut() {
-    const busy = () => document.hidden || state.flight || state.carryingId || state.held || state.picked || state.building || state.isGridView || state.isRummaging
+    const busy = () => document.hidden || turningNest() || state.flight || state.carryingId || state.held || state.picked || state.building || state.isGridView || state.isRummaging
       || Boolean(document.querySelector('.modal:not(.hidden)')) || !$('toast').classList.contains('hidden') || !$('bird-overlay').classList.contains('hidden');
     if (busy() || Math.random() > THROW_CHANCE) return;
     const shown = MagpieHoard.throwable(state.finds).map((find) => [find, findElement(find.id)]).filter(([, el]) => el);
@@ -299,7 +299,7 @@
         const ms = state.reduceMotion ? Math.min(420, durationMs) : durationMs;
         overlay.classList.remove('hidden');
         const size = Math.min(260, window.innerWidth * 0.62);
-        wings.moment({ x: window.innerWidth / 2 - size * 0.42, y: window.innerHeight / 2 - (state.reduceMotion ? 110 : 40), facing: 'left', size }, ms);
+        wings.moment({ x: window.innerWidth / 2 - size * 0.42, y: window.innerHeight / 2 - (state.reduceMotion ? 110 : 40), facing: 'left', size, above: 0 }, ms);
         setTimeout(() => { overlay.classList.add('hidden'); resolve(); }, ms);
         return;
       }
@@ -357,28 +357,69 @@
   const still = () => state.reduceMotion;
   // What she does is told to the page as 'magpie' events ({ name, ... }), for sounds and the like
   const tell = (name, detail) => window.dispatchEvent(new CustomEvent('magpie', { detail: { name, ...detail } }));
-  const wings = MagpieNestBird.create({ layer: $('magpie-layer'), place: herPlace, still, onEvent: tell, onFrame: aroundHer })
+  const wings = MagpieNestBird.create({ layer: $('magpie-layer'), place: herPlace, still, above: highUp, onEvent: tell, onFrame: aroundHer })
     || MagpieWings.create({ layer: $('flight-layer'), perch: $('nest-watcher'), still });
   document.body.classList.toggle('bird3d', wings.solid);
   // The nest in the round, drawn with her light. Without it nest.js draws the flat one.
-  let nest3d = wings.solid && window.MagpieNest3D ? MagpieNest3D.create(wings.bird.renderer, { onBusy: wings.bird.busy, onBack: () => { wovenNest = ''; if (!state.isGridView) drawNest(); } }) : null;
+  let nest3d = wings.solid && window.MagpieNest3D ? MagpieNest3D.create({ onBack: () => { wovenNest = ''; if (!state.isGridView) drawNest(); } }) : null;
+  if (nest3d) { nest3d.canvas.id = 'nest-solid'; nest3d.canvas.className = 'nest-weave bare'; $('nest-back').before(nest3d.canvas); }
   document.body.classList.toggle('solid-nest', Boolean(nest3d));
   if (wings.solid) $('empty-branch').append(pieceLook('branch', 11));
+
+  // ---- One viewpoint for the nest, what lies in it, and her ----
+  // Seen at a slant a nest looks shorter than it is, so on a tall screen it is made a little longer
+  const LONGER = 1.15;
+  let nestTurn = 0, viewed = null;      // how far the nest has been turned, in radians
+  function nestView() {
+    // The page doesn't change size while the nest is being turned, and asking would hold every frame up
+    if (viewed && spin.moving && viewed.solid && viewed.yaw === nestTurn) return viewed;
+    const canvas = $('nest-canvas'), width = canvas.clientWidth || viewed?.width || window.innerWidth, page = canvas.clientHeight || viewed?.page || window.innerHeight - 160;
+    const solid = Boolean(nest3d), height = solid && page > width ? page * LONGER : page;
+    if (!viewed || viewed.width !== width || viewed.page !== page || viewed.yaw !== (solid ? nestTurn : 0) || viewed.solid !== solid) {
+      viewed = MagpieNest3D.viewOf(solid ? { width, height, page, yaw: nestTurn, rim: MagpieNest.rimShape(width, height) } : { width, height, tilt: 0 });
+      viewed.solid = solid;
+    }
+    return viewed;
+  }
+  // How far above level she and the nest are seen from
+  function highUp() { const v = nestView(); return v.tilt ? Math.PI / 2 - v.tilt : 0; }
+  const RIM_TOP = 16;                   // the twigs on the rim, above its ground
+  const LYING = 12;                     // how far above the ground a thing's middle lies, in px
+  // Where a thing in the nest is on the page, from the nest's own corner
+  function spotOf(thing) {
+    const v = nestView(), x = (thing.x ?? 0.5) * v.width, y = (thing.y ?? 0.5) * v.height;
+    return v.project(x, y, v.ground(x, y) + LYING);
+  }
+  // How a thing lying there is seen: foreshortened, turned with the nest, and leaning a little where the nest slopes.
+  // A thing in the hand is held level.
+  function lieOf(thing, level = false) {
+    const v = nestView(), [a, b, c, d] = v.flat;
+    if (level || !v.tilt) return [a, b, c, d];
+    const x = (thing.x ?? 0.5) * v.width, y = (thing.y ?? 0.5) * v.height, by = 36, k = (0.4 * v.up) / (by * 2);
+    return [a, b - k * (v.ground(x + by, y) - v.ground(x - by, y)), c, d - k * (v.ground(x, y + by) - v.ground(x, y - by))];
+  }
+  const through = ([a, b, c, d], p) => ({ x: a * p.x + c * p.y, y: b * p.x + d * p.y });
+  // Where her bill takes hold of a thing whose middle is at `middle`
+  function gripOf(el, thing, middle, corner) {
+    const p = through(lieOf(thing), MagpieWings.corner({ x: 0, y: 0 }, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reachOf(el)));
+    return { x: middle.x + p.x, y: middle.y + p.y };
+  }
+  const degrees = (radians) => (radians * 180) / Math.PI;
 
   // Where she belongs when there is nothing to do: feet on something real, or null for off the page
   function herPlace() {
     if (!$('settings-modal').classList.contains('hidden')) {
       const r = $('settings-modal').firstElementChild.getBoundingClientRect();
-      return { id: 'settings', x: r.right - 92, y: r.top + 3, facing: 'left', size: 150, key: true, keyAt: middleOf($('btn-settings')) };
+      return { id: 'settings', x: r.right - 92, y: r.top + 3, facing: 'left', size: 150, above: 0, key: true, keyAt: middleOf($('btn-settings')) };
     }
     if (!$('studio-modal').classList.contains('hidden') || state.isGridView) return null;
-    if (!state.finds.length) {
+    if (!state.finds.length && !nest3d) {
       const r = $('empty-branch').getBoundingClientRect();
-      return { id: 'empty', x: r.left + r.width * 0.46, y: r.top + r.height * 0.5, facing: 'left', size: 250, key: !state.movedIn };
+      return { id: 'empty', x: r.left + r.width * 0.46, y: r.top + r.height * 0.5, facing: 'left', size: 250, above: 0, key: !state.movedIn };
     }
-    const r = $('nest-canvas').getBoundingClientRect(), rim = MagpieNest.rimShape(r.width, r.height);
-    const p = MagpieNest.rimPoint(rim, -1.08, -rim.thickness * 0.34);
-    return { id: 'rim', x: r.left + p.x, y: r.top + p.y, facing: 'left', size: 160 };
+    const r = $('nest-canvas').getBoundingClientRect(), v = nestView(), rim = MagpieNest.rimShape(v.width, v.height);
+    const empty = !state.finds.length, on = MagpieNest.rimPoint(rim, empty ? -1.42 : -1.08, nest3d ? 0 : -rim.thickness * 0.34), p = v.project(on.x, on.y, nest3d ? v.ground(on.x, on.y) + RIM_TOP : 0);
+    return { id: empty ? 'empty' : 'rim', x: r.left + p.x, y: r.top + p.y, facing: 'left', key: empty && !state.movedIn, size: nest3d ? (empty ? 235 : 205) * v.zoom : 160, above: highUp(), turn: nest3d ? v.yaw - 0.25 : 0 };
   }
 
   // The parts of the page a finger can touch her by go where she goes
@@ -395,12 +436,12 @@
 
   // Her shadow on the nest, down and to the right of her like every other
   function castShadow(body, feet, mode) {
-    const el = $('her-shadow'), standing = mode === 'stand', box = nest3d && state.finds.length && !state.isGridView && mode !== 'away' ? $('nest-canvas').getBoundingClientRect() : null;
-    const from = standing ? feet : body, dx = standing ? 16 : 46, dy = standing ? 5 : 72;
+    const el = $('her-shadow'), standing = mode === 'stand', k = nestView().zoom, box = nest3d && !state.isGridView && mode !== 'away' ? $('nest-canvas').getBoundingClientRect() : null;
+    const from = standing ? feet : body, dx = (standing ? 14 : 30) * k, dy = (standing ? 2 : 80) * k;
     const on = Boolean(box) && from.x > box.left && from.x < box.right && from.y > box.top && from.y < box.bottom;
     el.classList.toggle('near', on && standing);
     el.classList.toggle('far', on && !standing);
-    if (on) el.style.transform = `translate(${(from.x - box.left + dx).toFixed(1)}px, ${(from.y - box.top + dy).toFixed(1)}px)`;
+    if (on) el.style.transform = `translate(${(from.x - box.left + dx).toFixed(1)}px, ${(from.y - box.top + dy).toFixed(1)}px) scale(${k.toFixed(3)})`;
   }
 
   // Where the middle of something in the nest is right now, mid-animation or not
@@ -431,7 +472,7 @@
   }
 
   function roomiestCorner(el, thing) {
-    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance);
+    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance, (p) => through(lieOf(thing), p));
   }
 
   let hold = null;
@@ -444,13 +485,12 @@
     finishFlight();
     if (!isHolding(el) || hold.corner !== corner) {
       let flip = false;
-      const reach = reachOf(el);
       hold = {
         el, corner,
         where() {
           if (!el.isConnected || !el.offsetWidth) return null;
           const thing = get(), middle = middleOf(el);
-          const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reach);
+          const grip = gripOf(el, thing, middle, corner);
           const pose = wings.stance(middle, grip, flip);
           flip = pose.flip;
           return { x: grip.x, y: grip.y, tilt: pose.tilt, flip };
@@ -466,7 +506,7 @@
     const thing = get(), corner = roomiestCorner(el, thing);
     if (state.reduceMotion) return corner;
     const from = wings.position(), pose = el.style.transform;
-    const grip = MagpieWings.corner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reachOf(el));
+    const grip = gripOf(el, thing, middleOf(el), corner);
     const dx = from.x - grip.x, dy = from.y - grip.y;
     el.animate([
       { transform: `translate(${dx}px, ${dy}px) ${pose}`, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' },
@@ -673,16 +713,16 @@
   // Keeps the light coming from the same side while a thing turns
   let litAt = 0;
   function relight(el, thing, now = true) {
-    const cut = el.querySelector('.cut'), angle = thing.angle ?? 0;
+    const cut = el.querySelector('.cut'), angle = (thing.angle ?? 0) + degrees(nestView().yaw);
     if (cut) { MagpieDepth.light(cut, angle); return; }
     const look = el.querySelector('.piece-look');
-    if (look) lightLook(look, angle, thing.scale, now);
+    if (look) lightLook(look, angle, thing.scale, now, thing.angle ?? 0);
   }
 
-  function lightLook(look, angle, scale, now = true) {
+  function lightLook(look, angle, scale, now = true, lies = angle) {
     if (!nest3d || Math.abs((look.angle ?? 999) - angle) < 4 || (!now && performance.now() - litAt < 90)) return;
     litAt = performance.now();
-    if (nest3d.sprite(look.dataset.kind, look.dataset.seed, { angle, scale, canvas: look.firstChild })) look.angle = angle;
+    if (nest3d.sprite(look.dataset.kind, look.dataset.seed, { angle: lies, scale, view: look.closest('.nest-piece') ? nestView() : null, canvas: look.firstChild })) look.angle = angle;
     else if (!nest3d.away()) flatNest();
   }
 
@@ -761,10 +801,6 @@
       }
     }
 
-    const rect = canvas.getBoundingClientRect();
-    const cw = Math.max(320, rect.width || window.innerWidth);
-    const ch = Math.max(420, rect.height || window.innerHeight - 160);
-
     for (const find of items) {
       let el = existingMap.get(find.id);
       const isNew = !el;
@@ -805,13 +841,8 @@
         el.classList.remove('glinting', 'dimmed');
       }
 
-      const px = Math.round((find.x ?? 0.5) * cw);
-      const py = Math.round((find.y ?? 0.5) * ch);
-
-      el.style.left = `${px}px`;
-      el.style.top = `${py}px`;
+      const { x: px, y: py } = lay(el, find);
       el.style.zIndex = String(find.zIndex || 10);
-      el.style.transform = restingPose(find);
       relight(el, find);
 
       if (state.justStashedId === find.id) {
@@ -823,8 +854,19 @@
     }
   }
 
+  const flatness = (thing, level) => `matrix(${lieOf(thing, level).map((n) => n.toFixed(4)).join()}, 0, 0)`;
+
+  // Puts a thing where it lies
+  function lay(el, thing) {
+    const at = spotOf(thing);
+    el.style.left = `${at.x.toFixed(1)}px`;
+    el.style.top = `${at.y.toFixed(1)}px`;
+    el.style.transform = restingPose(thing);
+    return at;
+  }
+
   function restingPose(thing, lift = 1) {
-    return `translate(-50%, -50%) rotate(${thing.angle ?? 0}deg) scale(${(thing.scale ?? 1) * lift})`;
+    return `translate(-50%, -50%) ${flatness(thing, lift > 1)} rotate(${thing.angle ?? 0}deg) scale(${(thing.scale ?? 1) * lift})`;
   }
 
   // Moving, turning, resizing and flinging, the same for finds and for the pieces the nest is built from.
@@ -854,8 +896,7 @@
       fingers.clear();
       thing = get();
       hideKnob(el);
-      const rect = canvas.getBoundingClientRect();
-      held = { x: (thing.x ?? 0.5) * rect.width, y: (thing.y ?? 0.5) * rect.height };
+      held = spotOf(thing);
       moved = false;
       state.held = { el, join };
       join(e);
@@ -910,11 +951,11 @@
           fling(thing, vx, vy);
           return;
         }
-        thing.x = Math.max(margin.x, Math.min(1 - margin.x, held.x / rect.width));
-        thing.y = Math.max(margin.y, Math.min(1 - margin.y, held.y / rect.height));
+        const v = nestView(), down = v.find(held.x, held.y, LYING);
+        thing.x = Math.max(margin.x, Math.min(1 - margin.x, down.x / v.width));
+        thing.y = Math.max(margin.y, Math.min(1 - margin.y, down.y / v.height));
         el.classList.add('settling');
-        el.style.left = `${Math.round(thing.x * rect.width)}px`;
-        el.style.top = `${Math.round(thing.y * rect.height)}px`;
+        lay(el, thing);
         setTimeout(() => el.classList.remove('settling'), 280);
       }
       el.style.transform = restingPose(thing);
@@ -981,12 +1022,12 @@
     if (!p) return;
     if (!p.el.isConnected || state.isGridView || state.isRummaging) { hideKnob(); return; }
     const { el } = p, thing = p.get(), canvas = $('nest-canvas');
-    const middle = { x: (thing.x ?? 0.5) * canvas.clientWidth, y: (thing.y ?? 0.5) * canvas.clientHeight };
+    const middle = spotOf(thing);
     const shape = [middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1];
-    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance);
+    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance, (q) => through(lieOf(thing), q));
     p.corner = corner;
     takeHold(el, p.get, corner, null, true);
-    const grip = MagpieWings.corner(...shape, corner, reachOf(el));
+    const grip = gripOf(el, thing, middle, corner);
     const { body } = wings.stance(middle, grip);
     const knob = $('turn-knob');
     knob.style.left = `${body.x}px`;
@@ -996,14 +1037,21 @@
     $('turn-hint').classList.remove('hidden');
   }
 
+  // A direction on the page, as one in the nest
+  function flatten(p) {
+    const [a, b, c, d] = nestView().flat, k = a * d - b * c;
+    return { x: (d * p.x - c * p.y) / k, y: (a * p.y - b * p.x) / k };
+  }
+
   // Little arrows either side of her, along the way she swings
   function drawTurnHint(middle, grip) {
-    const r = Math.max(46, Math.hypot(grip.x - middle.x, grip.y - middle.y)) + 12;
-    const at = Math.atan2(grip.y - middle.y, grip.x - middle.x);
-    const point = (a, reach) => `${(middle.x + Math.cos(a) * reach).toFixed(1)} ${(middle.y + Math.sin(a) * reach).toFixed(1)}`;
+    const lie = nestView().flat, g = flatten({ x: grip.x - middle.x, y: grip.y - middle.y });
+    const r = Math.max(46, Math.hypot(g.x, g.y)) + 12;
+    const at = Math.atan2(g.y, g.x);
+    const point = (a, reach) => { const p = through(lie, { x: Math.cos(a) * reach, y: Math.sin(a) * reach }); return `${(middle.x + p.x).toFixed(1)} ${(middle.y + p.y).toFixed(1)}`; };
     const gap = 30 / r, tip = gap + 34 / r, barb = tip - 8 / r;
     $('turn-hint').firstElementChild.setAttribute('d', [1, -1].map((way) =>
-      `M${point(at + gap * way, r)}A${r} ${r} 0 0 ${way > 0 ? 1 : 0} ${point(at + tip * way, r)}`
+      `M${[0, 1, 2, 3, 4, 5, 6].map((i) => point(at + (gap + ((tip - gap) * i) / 6) * way, r)).join('L')}`
       + `M${point(at + barb * way, r - 6)}L${point(at + tip * way, r)}L${point(at + barb * way, r + 6)}`).join(''));
   }
 
@@ -1016,8 +1064,8 @@
       if (!p || turning) return;
       clearTimeout(state.knobTimer);
       const rect = $('nest-canvas').getBoundingClientRect(), thing = p.get();
-      const cx = rect.left + (thing.x ?? 0.5) * rect.width, cy = rect.top + (thing.y ?? 0.5) * rect.height;
-      const bearing = (ev) => (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI;
+      const mid = spotOf(thing);
+      const bearing = (ev) => { const p = flatten({ x: ev.clientX - rect.left - mid.x, y: ev.clientY - rect.top - mid.y }); return degrees(Math.atan2(p.y, p.x)); };
       turning = { id: e.pointerId, p, thing, bearing, from: bearing(e), angle: thing.angle ?? 0 };
       try { knob.setPointerCapture(e.pointerId); } catch (_) {}
       p.el.classList.add('dragging');
@@ -1027,9 +1075,8 @@
       turning.thing.angle = MagpieNest.snapAngle(turning.angle + turning.bearing(e) - turning.from);
       turning.p.el.style.transform = restingPose(turning.thing);
       relight(turning.p.el, turning.thing, false);
-      const { el, corner } = turning.p, { thing } = turning, canvas = $('nest-canvas');
-      const middle = { x: (thing.x ?? 0.5) * canvas.clientWidth, y: (thing.y ?? 0.5) * canvas.clientHeight };
-      drawTurnHint(middle, MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle, thing.scale ?? 1, corner, reachOf(el)));
+      const { el, corner } = turning.p, { thing } = turning, middle = spotOf(thing);
+      drawTurnHint(middle, gripOf(el, thing, middle, corner));
     });
     const letGo = (e) => {
       if (!turning || e.pointerId !== turning.id) return;
@@ -1067,6 +1114,115 @@
     canvas.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) hideKnob(); });
   }
 
+  // ---- Turning the whole nest ----
+  // A finger on any bare part of it takes hold there and the nest comes along, like something on a table.
+  // Let go in a turn, it runs on a little.
+  const spin = { id: null, moving: false, speed: 0, frame: 0, last: 0, at: null, from: null, due: 0 };
+  const turningNest = () => spin.id !== null || spin.moving;
+
+  function turnNest() {
+    const pieces = new Map((activeNest()?.pieces || []).map((p) => [p.id, p])), finds = new Map(state.finds.map((f) => [f.id, f]));
+    wings.bird.busy();
+    nest3d.turn(nestView(), spin.moving);
+    for (const el of $('nest-canvas').querySelectorAll('.nest-item')) {
+      const find = finds.get(el.dataset.id);
+      if (find && !el.classList.contains('dragging')) lay(el, find);
+    }
+    // The pieces are in the nest's own drawing; their places only have to be right for the next finger
+    if (!spin.moving) for (const el of $('nest-pieces').children) if (pieces.has(el.dataset.id)) lay(el, pieces.get(el.dataset.id));
+    // Fresh light on one find a frame, and on all of them at the end
+    const lit = [...$('nest-canvas').querySelectorAll('.nest-item')];
+    for (const el of spin.moving ? lit.slice(spin.due % (lit.length || 1), (spin.due++ % (lit.length || 1)) + 1) : lit) if (finds.has(el.dataset.id)) relight(el, finds.get(el.dataset.id));
+    wings.refresh();
+  }
+
+  function spinOn(now) {
+    spin.frame = 0;
+    const dt = Math.min(0.05, (now - spin.last) / 1000);
+    spin.last = now;
+    if (spin.id === null) {
+      nestTurn += spin.speed * dt;
+      spin.speed *= Math.exp(-dt * 3.4);
+      // Nearly the right way round is meant to be the right way round
+      const off = Math.atan2(Math.sin(nestTurn), Math.cos(nestTurn));
+      if (Math.abs(off) < 0.13 && Math.abs(spin.speed) < 0.6) { nestTurn -= off * (1 - Math.exp(-dt * 9)); spin.speed *= Math.exp(-dt * 9); if (Math.abs(off) < 0.002) { nestTurn -= off; spin.speed = 0; } }
+      if (Math.abs(spin.speed) < 0.02 && (Math.abs(off) >= 0.13 || nestTurn === 0 || Math.abs(off) < 0.002)) { stopSpin(); return; }
+    }
+    turnNest();
+    spin.frame = requestAnimationFrame(spinOn);
+  }
+
+  function stopSpin() {
+    cancelAnimationFrame(spin.frame);
+    spin.frame = 0;
+    spin.speed = 0;
+    if (!spin.moving) return;
+    spin.moving = false;
+    if (nest3d) turnNest();
+    $('app').classList.remove('turning');
+  }
+
+  // How far a finger that went from a to b has turned the nest. In the middle, where there is nothing to turn
+  // about, it counts as the near side.
+  function turnedBy(a, b) {
+    const v = nestView(), flat = Math.cos(v.tilt), least = Math.min(v.width, v.height) * 0.28, box = $('nest-canvas').getBoundingClientRect();
+    const x = (a.x + b.x) / 2 - box.left - v.cx;
+    let y = ((a.y + b.y) / 2 - box.top - v.cy + v.up * 40) / flat;
+    const far = Math.hypot(x, y);
+    if (far < least) y += least - far;
+    const r = Math.max(least * 0.7, Math.hypot(x, y));
+    return (x * ((b.y - a.y) / flat) - y * (b.x - a.x)) / (r * r);
+  }
+
+  function bindTurning() {
+    const canvas = $('nest-canvas');
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!nest3d || spin.id !== null || state.held || state.isRummaging || (e.button !== 0 && e.pointerType === 'mouse') || e.target.closest('button, .nest-item, .nest-piece')) return;
+      spin.id = e.pointerId;
+      spin.speed = 0;
+      spin.from = spin.at = { x: e.clientX, y: e.clientY };
+      spin.trail = [];
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== spin.id || !nest3d) return;
+      const to = { x: e.clientX, y: e.clientY };
+      if (!spin.moving) {
+        if (Math.hypot(to.x - spin.from.x, to.y - spin.from.y) < 6) return;
+        finishFlight();
+        spin.moving = true;
+        spin.at = to;
+        $('app').classList.add('turning');
+        spin.last = performance.now();
+        if (!spin.frame) spin.frame = requestAnimationFrame(spinOn);
+        return;
+      }
+      const by = turnedBy(spin.at, to);
+      nestTurn += by;
+      spin.trail.push({ t: e.timeStamp, by });
+      if (spin.trail.length > 40) spin.trail.shift();
+      spin.at = to;
+    });
+    const letGo = (e) => {
+      if (e.pointerId !== spin.id) return;
+      spin.id = null;
+      if (!spin.moving) return;
+      const recent = spin.trail.filter((s) => e.timeStamp - s.t < 90);
+      const speed = recent.length > 1 ? (recent.reduce((sum, s) => sum + s.by, 0) / Math.max(16, e.timeStamp - recent[0].t)) * 1000 : 0;
+      spin.speed = state.reduceMotion || Math.abs(speed) < 0.25 ? 0 : Math.max(-9, Math.min(9, speed));
+      spin.last = performance.now();
+    };
+    canvas.addEventListener('pointerup', letGo);
+    canvas.addEventListener('pointercancel', letGo);
+    canvas.addEventListener('wheel', (e) => {
+      if (!nest3d || e.target.closest('button, .nest-item, .nest-piece')) return;
+      e.preventDefault();
+      hideKnob();
+      if (!spin.moving) { spin.moving = true; $('app').classList.add('turning'); spin.last = performance.now(); if (!spin.frame) spin.frame = requestAnimationFrame(spinOn); }
+      spin.speed = Math.max(-5, Math.min(5, spin.speed + (e.deltaY || e.deltaX) * 0.006));
+    }, { passive: false });
+  }
+
   // ---- The nest and what it is built from ----
   let drawnNest = '';
   function drawNest() {
@@ -1082,16 +1238,16 @@
   // top; let go, it is woven in with twigs over it.
   let wovenNest = '', shownNest = '';
   function weaveNest(w, h) {
-    const nest = activeNest(), back = $('nest-back');
+    const nest = activeNest(), back = nest3d.canvas;
     if (!nest || state.isGridView) return;
     const els = new Map([...$('nest-pieces').children].map((el) => [el.dataset.id, el]));
     const loose = (id) => { const el = els.get(id); return Boolean(el) && (el.classList.contains('dragging') || el.classList.contains('picked')); };
     const pieces = (nest.pieces || []).filter((p) => MagpieNest.isPiece(p.kind) && !loose(p.id)).map(({ id, kind, seed, x, y, angle, scale }) => ({ id, kind, seed, x, y, angle, scale }));
-    const key = JSON.stringify([nest.id, w, h, window.devicePixelRatio, pieces]);
+    const key = JSON.stringify([nest.id, w, h, nestView().height, window.devicePixelRatio, pieces]);
     if (key === wovenNest) return;
     wovenNest = key;
     if (shownNest !== nest.id) back.classList.add('bare');
-    nest3d.draw(back, w, h, MagpieNest.hash(nest.id), pieces).then((drawn) => {
+    nest3d.draw(nestView(), MagpieNest.hash(nest.id), pieces, nestView).then((drawn) => {
       if (drawn === null) { if (!nest3d || !nest3d.away()) flatNest(); return; }
       if (!drawn) return;
       shownNest = nest.id;
@@ -1104,12 +1260,13 @@
   // The graphics chip gave up: on with the drawn nest, so that nobody is left without one
   function flatNest() {
     if (!nest3d) return;
+    nest3d.canvas.remove();
     nest3d = null;
+    stopSpin();
     document.body.classList.remove('solid-nest');
-    $('nest-back').classList.remove('bare');
     for (const look of document.querySelectorAll('.piece-look')) look.innerHTML = MagpieNest.pieceSvg(look.dataset.kind, look.dataset.seed);
     for (const el of $('nest-pieces').children) el.classList.remove('woven');
-    drawNest();
+    render();
   }
 
   // A piece on its own. In the round it is only drawn once it is wanted: in the nest it is part of the nest.
@@ -1186,20 +1343,17 @@
         });
         layer.appendChild(el);
       }
-      el.style.left = `${(piece.x ?? 0.5) * 100}%`;
-      el.style.top = `${(piece.y ?? 0.5) * 100}%`;
       el.style.zIndex = String(i);
-      el.style.transform = restingPose(piece);
+      lay(el, piece);
     });
   }
 
   function addPiece(kind, spot) {
     const nest = activeNest();
-    const canvas = $('nest-canvas');
     const piece = {
       id: 'piece-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
       kind, seed: Math.floor(Math.random() * 1e9), scale: 1,
-      ...(spot || MagpieNest.rimSpot(nest.pieces || [], canvas.clientWidth, canvas.clientHeight))
+      ...(spot || MagpieNest.rimSpot(nest.pieces || [], nestView().width, nestView().height))
     };
     nest.pieces = [...(nest.pieces || []), piece];
     render();
@@ -1254,7 +1408,8 @@
         from = null;
         dragged = true;
         const rect = $('nest-canvas').getBoundingClientRect();
-        const el = addPiece(kind, { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height, angle: Math.round((Math.random() - 0.5) * 50) });
+        const v = nestView(), down = v.find(e.clientX - rect.left, e.clientY - rect.top, LYING);
+        const el = addPiece(kind, { x: down.x / v.width, y: down.y / v.height, angle: Math.round((Math.random() - 0.5) * 50) });
         saveNestPieces(activeNest());
         // Hand the finger over to the new piece, which takes it from here
         el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY, button: 0, bubbles: true }));
@@ -2008,10 +2163,10 @@
       flung.style.left = '0';
       flung.style.top = '0';
       $('flight-layer').appendChild(flung);
-      const angle = find.angle ?? 0, scale = find.scale ?? 1;
+      const angle = find.angle ?? 0, scale = find.scale ?? 1, lie = flatness(find, true);
       const anim = flung.animate(points.map((p, i) => {
         const k = i / (points.length - 1);
-        return { transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) rotate(${angle + spin * k}deg) scale(${scale * (1.07 - 0.3 * k)})` };
+        return { transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) ${lie} rotate(${angle + spin * k}deg) scale(${scale * (1.07 - 0.3 * k)})` };
       }), { duration, fill: 'forwards' });
       played(anim, duration).then(() => flung.remove());
       // She sees it off, then heads home
@@ -2193,6 +2348,7 @@
 
   function bindEvents() {
     bindKnob();
+    bindTurning();
     bindBuilding();
 
     $('nest-watcher').addEventListener('click', () => {

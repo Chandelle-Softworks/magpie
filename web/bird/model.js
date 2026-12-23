@@ -457,7 +457,7 @@ const Bird = (() => {
       if (pole.lengthSq() < .1) pole.set(0, -1, 0);
       const ankle = hip.clone().addScaledVector(v, A * c).addScaledVector(pole, A * sn);
       rod(hip, hip.clone().lerp(ankle, .92), .12, .045, THIGH); rod(ankle, foot, .030, .026, LEG);
-      const inv = P.rootInvQ, dn = inv ? V(0, -1, 0).applyQuaternion(inv) : V(0, -1, 0), fw = inv ? P.toeDir.clone().applyQuaternion(inv) : V(0, 0, 1);
+      const inv = P.rootInvQ, dn = inv ? (P.down || V(0, -1, 0)).clone().applyQuaternion(inv) : V(0, -1, 0), fw = inv ? P.toeDir.clone().applyQuaternion(inv) : V(0, 0, 1);
       const w = P.feet ? P.feet[2] : 0;
       const down = V(0, -.25, -.95).normalize().lerp(dn, w).normalize(), fwd = V(0, -.95, .25).normalize().lerp(fw, w).normalize(), rt = new THREE.Vector3().crossVectors(down, fwd).normalize();
       for (let k = 0; k < 4; k++) {

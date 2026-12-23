@@ -1,18 +1,23 @@
 // The nest in the round: the same twigs nest.js weaves and the same building pieces, as solid things lying over
 // and under each other in one light, the light the 3D magpie stands in.
-// A nest only changes when somebody builds, so it is drawn once into an ordinary canvas and then costs nothing.
-// It borrows her WebGL context for that moment instead of keeping one of its own.
+// It is seen from above at a slant, and can be turned like something on a table. Lying still it costs nothing:
+// it is only drawn when it turns or when somebody builds.
 //
-//   const nest3d = MagpieNest3D.create(renderer);      null without one: nest.js paints it flat
-//   await nest3d.draw(canvas, w, h, seed, pieces)      true once it is on the canvas, false if a newer one came first
-//   nest3d.sprite(kind, seed, { angle, ratio, light }) one loose piece as a canvas, lit as if turned by angle
+//   const view = MagpieNest3D.viewOf({ width, height, yaw, rim })  where things in the nest are on the page
+//   const nest3d = MagpieNest3D.create({ onError, onBack });       null without WebGL 2: nest.js paints it flat
+//   nest3d.canvas                                                  put this on the page
+//   await nest3d.draw(view, seed, pieces)      true once it is on the page, false if a newer one came first
+//   nest3d.turn(view, moving)                  the same nest from another side, at once
+//   nest3d.sprite(kind, seed, { angle, view })  one loose piece lying flat, lit as if turned by angle
 (function (global) {
   'use strict';
 
   const { PI, min, max, abs, hypot, sin, cos, sqrt, floor, ceil, round } = Math, TAU = PI * 2;
-  const KEY = [-0.45, 0.72, 0.62];   // where the light comes from: magpie3d.js has the same
+  const KEY = [-0.45, 0.72, 0.62];   // where the light comes from, as seen: magpie3d.js has the same
+  const FILL = [0.75, 0.25, 0.55];
   const PAD = 12;                    // px round a loose piece's box, for what sticks out of it
   const MOST_PIXELS = 4.5e6;
+  const TILT = 0.84;                 // how far from straight above it is seen, in radians
 
   const smooth = (v) => { const k = max(0, min(1, v)); return k * k * (3 - 2 * k); };
   const mix = (a, b, k) => a + (b - a) * k;
@@ -29,6 +34,34 @@
     const off = from * (1 - 1 / share);         // px outside the rim's middle line; less than 0 is inside
     if (off > 0) return high * sqrt(max(0, 1 - (off / (rim.thickness * 0.95)) ** 2));
     return high * (1 - smooth(-off / (min(rim.rx, rim.ry) * 0.78))) ** 1.15;
+  }
+
+  // From places in the nest (x right, y down as saved, z up, in px of a nest seen from straight above) to places
+  // on the page and back. yaw turns it clockwise, in radians. It draws back as its long side comes round.
+  // width, height: the nest's own. page: how high the piece of page is that it is seen on; that is as wide as the nest.
+  function viewOf({ width, height, page = height, yaw = 0, tilt = TILT, rim }) {
+    const c = cos(yaw), s = sin(yaw), ct = cos(tilt), st = sin(tilt), a = width / 2, b = height / 2, q = 2.4 / 1.4;
+    const span = (u, v) => ((a * abs(u)) ** q + (b * abs(v)) ** q) ** (1 / q), high = rim && tilt ? rimHeight(rim) : 0;
+    // Turned, it leaves her some room at the sides
+    const zoom = tilt ? min(1, (mix(1.03, 0.9, min(1, 2 * s * s)) * a) / span(c, s), (0.48 * page) / (span(s, c) * ct + (high * st) / 2)) : 1;
+    const cx = a, cy = page / 2 + (high * st * zoom) / 2;
+    const view = {
+      width, height, page, yaw, tilt, zoom, cx, cy, rim, up: st * zoom,
+      // What a flat thing lying there looks like, as the first four numbers of a CSS matrix
+      flat: [zoom * c, zoom * s * ct, -zoom * s, zoom * c * ct],
+      project(x, y, z = 0) { const dx = x - a, dy = y - b; return { x: cx + zoom * (dx * c - dy * s), y: cy + zoom * ((dx * s + dy * c) * ct - z * st) }; },
+      unproject(X, Y, z = 0) { const u = (X - cx) / zoom, v = ((Y - cy) / zoom + z * st) / ct; return { x: a + u * c + v * s, y: b - u * s + v * c }; },
+      ground: (x, y) => (rim && tilt ? groundAt(rim, x, y) : 0),
+      // The spot on the nest under a point of the page, for something that lies `above` it
+      find(X, Y, above = 0) {
+        let p = view.unproject(X, Y, above), z = 0;
+        for (let i = 0; i < 40; i++) { z += (view.ground(p.x, p.y) - z) * 0.35; p = view.unproject(X, Y, z + above); }
+        return p;
+      },
+      // From what the eye sees (right, up, towards you) to the nest's own directions
+      inward([x, y, z]) { const v = y * ct - z * st, w = y * st + z * ct; return [x * c - v * s, x * s + v * c, w]; }
+    };
+    return view;
   }
 
   // Points along the "M x y Q x y x y" paths the pieces are planned with
@@ -306,7 +339,7 @@
   /* ---------- light ---------- */
   const COMMON = /* glsl */`
 precision highp float;
-uniform vec3 uKey;
+uniform vec3 uKey,uFillAt,uEye;
 uniform vec4 uPage;            // the part of the page in view: left, top, width, height
 uniform float uCeiling;
 uniform float uBias;
@@ -341,7 +374,7 @@ float open(vec3 w,float grain){
     o+=clamp((z-w.z-.6)/(d*1.1),0.,1.);}
   return 1.-o/28.;}
 void main(){
-  vec3 N=normalize(vN);if(N.z<0.)N=-N;
+  vec3 V=uEye,N=normalize(vN);if(dot(N,V)<0.)N=-N;
   float grain=h21(gl_FragCoord.xy);
   vec3 alb=vC;
   // Bark: long cracks and scales, felt by the light as well as seen
@@ -352,8 +385,8 @@ void main(){
     vec3 dx=dFdx(vW),dy=dFdy(vW),a=cross(dy,N),b=cross(N,dx);float det=dot(dx,a),h=bark*vM.z*1.1;
     if(abs(det)>1e-6)N=normalize(abs(det)*N-sign(det)*(clamp(dFdx(h),-.6,.6)*a+clamp(dFdy(h),-.6,.6)*b));
   }
-  vec3 V=vec3(0,0,1),fill=normalize(vec3(.75,.25,.55));
-  float sh=lit(vW,normalize(vN)*sign(vN.z+1e-4)),ao=open(vW,grain);ao*=ao;
+  vec3 fill=uFillAt;
+  float sh=lit(vW,normalize(vN)*sign(dot(vN,V)+1e-4)),ao=open(vW,grain);ao*=ao;
   float nl=max(dot(N,uKey),0.),nf=max(dot(N,fill)*.75+.25,0.);
   vec3 key=vec3(3.3,3.05,2.7),cool=vec3(.62,.76,.98);
   vec3 c=alb*(key*nl*sh*mix(.55,1.,ao)+cool*nf*.62*ao+vec3(.24,.28,.35)*ao);
@@ -364,15 +397,24 @@ void main(){
   gl_FragColor=vec4(pow(c,vec3(1./2.2)),1.);}`;
 
   /* ---------- drawing ---------- */
-  function create(renderer, { onError = (e) => console.warn('No 3D nest:', e), onBack = null, onBusy = () => {} } = {}) {
+  function create({ onError = (e) => console.warn('No 3D nest:', e), onBack = null } = {}) {
     const THREE = global.THREE, Nest = global.MagpieNest;
-    if (!renderer || !THREE || !Nest || !renderer.capabilities.isWebGL2) return null;
-    const R = renderer, gl = R.getContext(), CEILING = 260;
-    const SHADOW = min(2048, R.capabilities.maxTextureSize);
-    const uniforms = { uKey: { value: new THREE.Vector3() }, uPage: { value: new THREE.Vector4() }, uCeiling: { value: CEILING }, uShadowM: { value: new THREE.Matrix4() }, tShadow: { value: null }, tHigh: { value: null }, uReach: { value: 0 }, uBias: { value: 0 } };
+    if (!THREE || !Nest) return null;
+    let R;
+    try { R = new THREE.WebGLRenderer({ alpha: true, antialias: true, premultipliedAlpha: true }); } catch { return null; }
+    if (!R.capabilities.isWebGL2) { R.dispose(); return null; }
+    R.outputColorSpace = THREE.LinearSRGBColorSpace; R.setClearColor(0, 0); R.autoClear = false;
+    const gl = R.getContext(), CEILING = 260, BEYOND = 60, SHADOW = min(2048, R.capabilities.maxTextureSize);
+    const vec = (v) => new THREE.Vector3(...v).normalize();
+    const uniforms = {
+      uKey: { value: vec(KEY) }, uFillAt: { value: vec(FILL) }, uEye: { value: vec([0, 0, 1]) }, uPage: { value: new THREE.Vector4() }, uCeiling: { value: CEILING },
+      uShadowM: { value: new THREE.Matrix4() }, tShadow: { value: null }, tHigh: { value: null }, uReach: { value: 0 }, uBias: { value: 0 }
+    };
     const paint = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide, depthFunc: THREE.EqualDepth, depthWrite: false });
     const plain = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader: COMMON + 'void main(){gl_FragColor=vec4(1.);}', side: THREE.DoubleSide });
-    // Turns the picture the right way up and its see-through edges into what a canvas wants
+    // Only fills in what is in front, for the light to be worked out where it shows
+    const front = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader: COMMON + 'void main(){gl_FragColor=vec4(1.);}', side: THREE.DoubleSide, colorWrite: false });
+    // Turns a loose piece's picture the right way up and its see-through edges into what a canvas wants
     const flip = new THREE.ShaderMaterial({
       uniforms: { t: { value: null } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
       vertexShader: 'varying vec2 u;void main(){u=vec2(uv.x,1.-uv.y);gl_Position=vec4(position.xy,0.,1.);}',
@@ -387,201 +429,162 @@ void main(){
       t.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
       return t;
     };
+    const drop = (t) => { if (t) { t.depthTexture?.dispose(); t.dispose(); } };
     function solid({ points, index }) {
       const g = new THREE.BufferGeometry(), all = new THREE.InterleavedBuffer(points, 13), set = (name, n, from) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(all, n, from));
       set('position', 3, 0); set('normal', 3, 3); set('aColour', 3, 6); set('aStuff', 4, 9);
       g.setIndex(new THREE.BufferAttribute(index, 1));
-      const m = new THREE.Mesh(g, paint);
-      return m;
+      return new THREE.Mesh(g, paint);
+    }
+    function render(target, scene, cam, material) {
+      R.setRenderTarget(target);
+      if (material) R.clear();
+      scene.overrideMaterial = material;
+      R.render(scene, cam);
     }
 
-    // Draws what lies in a box of the page, seen from straight above, and leaves the picture bound for reading.
-    // box: left, top, width and height in px. fine: how many texels of shadow to a px.
-    // Hands back between the heavy parts, so that they can go in frames of their own.
-    function* shooting(meshes, [x0, y0, w, h], ratio, turned, fine) {
-      const W = round(w * ratio), H = round(h * ratio), scene = new THREE.Scene();
-      scene.matrixWorldAutoUpdate = false;
-      meshes.forEach((m) => scene.add(m));
-      const a = (turned * PI) / 180, key = new THREE.Vector3(KEY[0] * cos(a) - KEY[1] * sin(a), KEY[0] * sin(a) + KEY[1] * cos(a), KEY[2]).normalize();
-      const above = new THREE.OrthographicCamera(0, 1, 0, -1, 0, CEILING), sun = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-      Object.assign(above, { left: x0, right: x0 + w, top: -y0, bottom: -y0 - h }); above.position.set(0, 0, CEILING - 20); above.updateProjectionMatrix(); above.updateMatrixWorld();
-      // The light sees everything that could throw a shadow in here, from the ground to the top of the rim
-      const cx = x0 + w / 2, cy = -y0 - h / 2;
-      sun.position.set(cx, cy, 0).addScaledVector(key, 2000); sun.up.set(0, 0, 1); sun.lookAt(cx, cy, 0); sun.updateMatrixWorld();
-      const seen = new THREE.Box3(), v = new THREE.Vector3();
-      for (const x of [x0 - 4, x0 + w + 4]) for (const y of [4 - y0, -y0 - h - 4]) for (const z of [-10, 170]) seen.expandByPoint(v.set(x, y, z).applyMatrix4(sun.matrixWorldInverse));
-      const wide = seen.max.x - seen.min.x, tall = seen.max.y - seen.min.y, shadowSize = min(SHADOW, ceil(max(wide, tall) * fine));
-      Object.assign(sun, { left: seen.min.x, right: seen.min.x + max(wide, tall), bottom: seen.min.y, top: seen.min.y + max(wide, tall), near: -seen.max.z - 150, far: -seen.min.z + 10 }); sun.updateProjectionMatrix();
+    // How high everything stands in a box of the nest, from straight above. Stays true while the nest turns.
+    function heights(scene, [x, y, w, h], target) {
+      const above = new THREE.OrthographicCamera(x, x + w, -y, -y - h, 0, CEILING); above.position.z = CEILING - 20; above.updateMatrixWorld();
+      render(target, scene, above, plain);
+      return above;
+    }
+    // What the light sees, in a square that fits the box from any side
+    function shadows(scene, [x, y, w, h], target, key) {
+      const far = hypot(w, h) / 2 + 40, sun = new THREE.OrthographicCamera(-far, far, far, -far, 0, far * 2 + 400), c = new THREE.Vector3(x + w / 2, -y - h / 2, 40);
+      sun.position.copy(c).addScaledVector(key, far + 200); sun.up.set(0, abs(key.z) > 0.99 ? 1 : 0, abs(key.z) > 0.99 ? 0 : 1); sun.lookAt(c); sun.updateMatrixWorld();
+      render(target, scene, sun, plain);
+      uniforms.uShadowM.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
+      uniforms.uBias.value = 1.1 / (sun.far - sun.near); uniforms.uReach.value = 0.65 / far;
+    }
+    function lamps(inward) {
+      uniforms.uKey.value.set(...inward(KEY)).normalize(); uniforms.uFillAt.value.set(...inward(FILL)).normalize(); uniforms.uEye.value.set(...inward([0, 0, 1])).normalize();
+    }
 
-      const shadow = depth(shadowSize, shadowSize), high = depth(round(w), round(h));
-      const picture = new THREE.WebGLRenderTarget(W, H, { samples: 4, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-      const finished = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false });
-      let kept = false;
+    /* ---- the nest on the page ---- */
+    const scene = new THREE.Scene(), laid = new Map(), eye = new THREE.OrthographicCamera();
+    scene.matrixWorldAutoUpdate = false; eye.matrixAutoUpdate = eye.matrixWorldAutoUpdate = false;
+    let woven = null, turn = 0, high = null, shadow = null, box = null, stirred = true, seen = null;
+    const clear = () => {
+      for (const m of [...laid.values(), ...(woven ? woven.meshes : [])]) m.geometry.dispose();
+      laid.clear(); scene.clear(); woven = seen = null; stirred = true;
+    };
+    function look(v) {
+      const { width: w, height: h, page, zoom, cx, cy, yaw, tilt } = v, D = w + h + 300, c = cos(yaw), s = sin(yaw), ct = cos(tilt), st = sin(tilt), x = w / 2, y = -h / 2;
+      eye.matrixWorldInverse.set(
+        c, s, 0, -c * x - s * y,
+        -s * ct, c * ct, st, s * ct * x - c * ct * y,
+        s * st, -c * st, ct, -s * st * x + c * st * y - D,
+        0, 0, 0, 1);
+      eye.matrixWorld.copy(eye.matrixWorldInverse).invert();
+      Object.assign(eye, { left: -cx / zoom, right: (w - cx) / zoom, top: cy / zoom, bottom: (cy - page) / zoom, near: 1, far: D * 2 }); eye.updateProjectionMatrix();
+    }
+
+    // Sharp when it lies still. Turning, it may give up some of that to keep up with the finger.
+    let ease = 1, before = 0, slow = 0, ran = 0;
+    function show(v, moving = false) {
+      const now = performance.now(), ms = now - before; before = now;
+      if (moving && ms < 200) { slow += ms; if (++ran === 10) { if (slow / ran > 24) ease = max(0.4, ease * 0.65); slow = ran = 0; } } else slow = ran = 0;
+      const { width: w, height: h } = v, full = min(2.5, max(1, global.devicePixelRatio || 1), sqrt(MOST_PIXELS / (w * v.page))), ratio = full * (moving ? ease : 1);
+      const W = round(w * ratio), H = round(v.page * ratio);
+      if (R.domElement.width !== W || R.domElement.height !== H) R.setSize(W, H, false);
+      const size = [-BEYOND, -BEYOND, w + BEYOND * 2, h + BEYOND * 2];
+      if (!high || high.width !== round(size[2]) || high.height !== round(size[3])) { drop(high); high = depth(round(size[2]), round(size[3])); stirred = true; }
+      if (!shadow) shadow = depth(SHADOW, SHADOW);
+      uniforms.tShadow.value = uniforms.tHigh.value = null;
+      lamps(v.inward);
+      if (stirred) heights(scene, size, high);
+      if (stirred || !seen || seen.yaw !== v.yaw || seen.tilt !== v.tilt) shadows(scene, size, shadow, uniforms.uKey.value);
+      stirred = false; box = size; seen = v;
+      uniforms.uPage.value.set(...box); uniforms.tShadow.value = shadow.depthTexture; uniforms.tHigh.value = high.depthTexture;
+      look(v);
+      render(null, scene, eye, front);
+      render(null, scene, eye, null);
+    }
+
+    async function draw(v, seed, pieces, latest = () => v) {
+      const { width: w, height: h } = v, mine = ++turn, key = `${w}x${h} ${seed}`, stale = () => mine !== turn;
+      await ready;
+      if (stale()) return false;
+      if (gl.isContextLost()) throw new Error('no graphics just now');
+      if (!woven || woven.key !== key) {
+        const building = buildNest(Nest, w, h, seed);
+        let step = building.next(), since = performance.now();
+        while (!step.done) {
+          if (performance.now() - since > 9) { await new Promise((r) => setTimeout(r)); if (stale()) return false; since = performance.now(); }
+          step = building.next();
+        }
+        clear();
+        woven = { key, rim: step.value.rim, meshes: step.value.patches.map(solid) };
+        scene.add(...woven.meshes);
+      }
+      const now = new Set();
+      pieces.forEach((p, i) => {
+        const piece = { ...p, px: (p.x ?? 0.5) * w, py: (p.y ?? 0.5) * h }, id = JSON.stringify([p.kind, p.seed, p.x, p.y, p.angle, p.scale]);
+        if (now.has(id)) return;
+        now.add(id);
+        if (!laid.has(id)) { laid.set(id, solid(buildPiece(Nest, piece, woven.rim))); scene.add(laid.get(id)); }
+        const mesh = laid.get(id);
+        mesh.position.z = liftOf(piece, i, woven.rim); mesh.updateMatrixWorld(true);
+      });
+      for (const [id, m] of laid) if (!now.has(id)) { m.geometry.dispose(); scene.remove(m); laid.delete(id); }
+      stirred = true;
+      show(latest());
+      return true;
+    }
+
+    /* ---- one loose piece ---- */
+    function sprite(kind, seed, { angle = 0, scale = 1, view = null, canvas = document.createElement('canvas'), pad = PAD } = {}) {
+      const out = clay(), { w, h } = Nest.piecePlan(kind, seed), bw = w + pad * 2, bh = h + pad * 2;
+      const ratio = min(4, max(1, min(2.5, global.devicePixelRatio || 1)) * max(1, scale)), W = round(bw * ratio), H = round(bh * ratio);
+      addPiece(Nest, out, { kind, seed, px: bw / 2, py: bh / 2 }, () => 0, 0);
+      const mesh = solid(out.parts()), alone = new THREE.Scene(), size = [0, 0, bw, bh]; alone.add(mesh);
+      const a = (angle * PI) / 180, inward = view ? view.inward : (v) => v;
+      const under = depth(round(bw), round(bh)), dark = depth(512, 512), picture = new THREE.WebGLRenderTarget(W, H, { samples: 4, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), finished = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false });
       try {
-        scene.overrideMaterial = plain;
-        for (const [target, cam] of [[shadow, sun], [high, above]]) { R.setRenderTarget(target); R.clear(); R.render(scene, cam); R.setRenderTarget(null); yield; }
-        uniforms.uKey.value.copy(key); uniforms.uPage.value.set(x0, y0, w, h);
-        uniforms.uShadowM.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
-        uniforms.uBias.value = 1.1 / (sun.far - sun.near); uniforms.uReach.value = 1.3 / max(wide, tall);
-        uniforms.tShadow.value = shadow.depthTexture; uniforms.tHigh.value = high.depthTexture;
-        // What is in front is settled first, so the light is only worked out for what shows
-        R.setRenderTarget(picture); R.clear(); R.render(scene, above);
-        scene.overrideMaterial = null;
-        R.autoClear = false; R.render(scene, above);
+        uniforms.tShadow.value = uniforms.tHigh.value = null;
+        lamps((v) => { const [x, y, z] = inward(v); return [x * cos(a) - y * sin(a), x * sin(a) + y * cos(a), z]; });
+        const above = heights(alone, size, under);
+        shadows(alone, size, dark, uniforms.uKey.value);
+        uniforms.uPage.value.set(...size); uniforms.tShadow.value = dark.depthTexture; uniforms.tHigh.value = under.depthTexture;
+        render(picture, alone, above, front);
+        alone.overrideMaterial = null; R.render(alone, above);
         flip.uniforms.t.value = picture.texture;
         R.setRenderTarget(finished); R.render(last, anywhere);
-        kept = true;
-      } finally {
-        if (!kept) finished.dispose();
-        R.autoClear = true;
-        uniforms.tShadow.value = uniforms.tHigh.value = flip.uniforms.t.value = null;
-        for (const t of [shadow, high, picture]) { t.depthTexture?.dispose(); t.dispose(); }
-        scene.clear();
-      }
-      return { W, H, finished };
-    }
-    function shoot(...a) { const it = shooting(...a); let step; do step = it.next(); while (!step.done); return step.value; }
-    // The next frame, or soon after if the page isn't drawing any
-    const breather = () => new Promise((r) => { const late = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(late); setTimeout(r); }); });
-
-    // The picture's pixels, without making the page wait for the graphics chip
-    async function fetchPixels(X, Y, W, H, stale) {
-      const buffer = gl.createBuffer(), bytes = new Uint8ClampedArray(W * H * 4);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes.length, gl.STREAM_READ);
-      gl.readPixels(X, Y, W, H, gl.RGBA, gl.UNSIGNED_BYTE, 0);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      try {
-        for (let tries = 0; ; tries++) {
-          await new Promise((r) => setTimeout(r, 4));
-          if (stale()) return null;
-          const how = gl.clientWaitSync(done, 0, 0);
-          if (how === gl.ALREADY_SIGNALED || how === gl.CONDITION_SATISFIED) break;
-          if (how === gl.WAIT_FAILED || gl.isContextLost() || tries > 1500) throw new Error('the graphics chip gave nothing back');
-        }
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, bytes);
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      } finally { gl.deleteSync(done); gl.deleteBuffer(buffer); }
-      return bytes;
-    }
-
-    // The box a piece can change: itself, and its shadow down and to the right
-    function reachOf(p) {
-      const plan = Nest.piecePlan(p.kind, p.seed), r = (hypot(plan.w, plan.h) / 2) * (p.scale ?? 1) + 14;
-      return [p.px - r, p.py - r, p.px + r + 75, p.py + r + 120];
-    }
-
-    // Kept between drawings: the nest itself, every piece that hasn't moved, and what the canvas shows now
-    let woven = null, turn = 0, shown = null;
-    const laid = new Map(), EDGE = 40;
-    const clear = () => { for (const m of [...laid.values(), ...(woven ? woven.meshes : [])]) m.geometry.dispose(); laid.clear(); woven = shown = null; };
-    async function draw(canvas, w, h, seed, pieces) {
-      const ratio = min(2.5, max(1, global.devicePixelRatio || 1), sqrt(MOST_PIXELS / (w * h))), mine = ++turn, key = `${w}x${h} ${seed}`, stale = () => mine !== turn;
-      let shot = null;
-      try {
-        onBusy();
-        await ready;
-        if (stale()) return false;
-        onBusy();
-        if (gl.isContextLost()) throw new Error('no graphics just now');
-        if (!woven || woven.key !== key) {
-          const building = buildNest(Nest, w, h, seed);
-          let step = building.next(), since = performance.now();
-          while (!step.done) {
-            if (performance.now() - since > 9) { await new Promise((r) => setTimeout(r)); if (stale()) return false; onBusy(); since = performance.now(); }
-            step = building.next();
-          }
-          clear();
-          woven = { key, rim: step.value.rim, meshes: step.value.patches.map(solid) };
-        }
-        const now = new Map(), meshes = [...woven.meshes];
-        pieces.forEach((p, i) => {
-          const piece = { ...p, px: (p.x ?? 0.5) * w, py: (p.y ?? 0.5) * h }, id = JSON.stringify([p.kind, p.seed, p.x, p.y, p.angle, p.scale]);
-          if (now.has(id)) return;
-          now.set(id, reachOf(piece));
-          if (!laid.has(id)) laid.set(id, solid(buildPiece(Nest, piece, woven.rim)));
-          const mesh = laid.get(id);
-          mesh.position.z = liftOf(piece, i, woven.rim); mesh.updateMatrixWorld(true);
-          meshes.push(mesh);
-        });
-        for (const [id, m] of laid) if (!now.has(id)) { m.geometry.dispose(); laid.delete(id); }
-
-        // All of it the first time. After that only where a piece came or went.
-        const W = round(w * ratio), H = round(h * ratio), look = `${key} ${ratio}`;
-        let box = [0, 0, W, H];
-        const whole = !shown || shown.look !== look || shown.canvas !== canvas;
-        if (!whole) {
-          const changed = [...[...now].filter(([id]) => !shown.pieces.has(id)), ...[...shown.pieces].filter(([id]) => !now.has(id))].map(([, b]) => b);
-          if (!changed.length) return true;
-          const least = (i) => min(...changed.map((b) => b[i])), most = (i) => max(...changed.map((b) => b[i]));
-          box = [max(0, floor(least(0) * ratio)), max(0, floor(least(1) * ratio)), min(W, ceil(most(2) * ratio)), min(H, ceil(most(3) * ratio))];
-        }
-        const [l, t, rr, b] = box, wide = rr - l, tall = b - t, edge = round(EDGE * ratio);
-        // A little more is drawn than is used, since what stands around a spot shades it
-        const work = shooting(meshes, [(l - edge) / ratio, (t - edge) / ratio, (wide + edge * 2) / ratio, (tall + edge * 2) / ratio], ratio, 0, 2);
-        for (;;) {
-          onBusy();
-          const step = work.next();
-          if (step.done) { shot = step.value; break; }
-          await breather();
-          if (stale()) { work.return(); return false; }
-        }
-        const reading = fetchPixels(edge, edge, wide, tall, stale);
-        R.setRenderTarget(null);
-        const bytes = await reading;
-        if (!bytes) return false;
-        if (whole) { canvas.width = W; canvas.height = H; }
-        canvas.getContext('2d').putImageData(new ImageData(bytes, wide, tall), l, t);
-        shown = { look, canvas, pieces: now };
-        return true;
-      } finally {
-        R.setRenderTarget(null);
-        shot?.finished.dispose();
-      }
-    }
-
-    function sprite(kind, seed, { angle = 0, scale = 1, canvas = document.createElement('canvas'), pad = PAD } = {}) {
-      const out = clay(), { w, h } = Nest.piecePlan(kind, seed), bw = w + pad * 2, bh = h + pad * 2;
-      const ratio = min(4, max(1, min(2.5, global.devicePixelRatio || 1)) * max(1, scale));
-      addPiece(Nest, out, { kind, seed, px: bw / 2, py: bh / 2 }, () => 0, 0);
-      const mesh = solid(out.parts());
-      let shot = null;
-      try {
-        shot = shoot([mesh], [0, 0, bw, bh], ratio, angle, 2);
-        const { W, H } = shot, bytes = new Uint8ClampedArray(W * H * 4);
+        const bytes = new Uint8ClampedArray(W * H * 4);
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(bytes.buffer));
         canvas.width = W; canvas.height = H;
         canvas.getContext('2d').putImageData(new ImageData(bytes, W, H), 0, 0);
       } finally {
+        uniforms.tShadow.value = uniforms.tHigh.value = flip.uniforms.t.value = null;
         R.setRenderTarget(null);
         mesh.geometry.dispose();
-        shot?.finished.dispose();
+        for (const t of [under, dark, picture, finished]) drop(t);
       }
       return canvas;
     }
 
     // The slow part of the very first drawing, done while the page goes on
     const ready = (async () => {
-      const scene = new THREE.Scene(), out = clay();
+      const first = new THREE.Scene(), out = clay();
       out.ball(0, 0, 0, 1, [1, 1, 1]);
-      const parts = out.parts(), meshes = [paint, plain].map((material) => { const m = solid(parts); m.material = material; scene.add(m); return m; });
-      try { await R.compileAsync(scene, anywhere); await R.compileAsync(last, anywhere); } catch (e) { onError(e); }
+      const parts = out.parts(), meshes = [paint, plain, front].map((material) => { const m = solid(parts); m.material = material; first.add(m); return m; });
+      try { await R.compileAsync(first, anywhere); } catch (e) { onError(e); }
       meshes.forEach((m) => m.geometry.dispose());
     })();
-    if (onBack) R.domElement.addEventListener('webglcontextrestored', () => setTimeout(onBack, 50));
+    R.domElement.addEventListener('webglcontextrestored', () => { drop(high); drop(shadow); high = shadow = null; clear(); if (onBack) setTimeout(onBack, 50); });
 
     const safely = (fn, otherwise) => { try { return fn(); } catch (e) { onError(e); return otherwise; } };
     return {
+      canvas: R.domElement, ready,
       draw: (...a) => draw(...a).catch((e) => { onError(e); return null; }),
+      turn(v, moving) { if (woven && !gl.isContextLost()) safely(() => show(v, moving)); },
       sprite: (...a) => safely(() => (gl.isContextLost() ? null : sprite(...a)), null),
-      ready,
       away: () => gl.isContextLost(),      // the graphics chip is gone for now; onBack tells when it is back
+      stats: () => ({ ease, triangles: R.info.render.triangles }),
       forget() { turn++; clear(); }
     };
   }
 
-  global.MagpieNest3D = { create, groundAt, rimHeight, buildNest, buildPiece, liftOf, PAD, KEY };
+  global.MagpieNest3D = { create, viewOf, groundAt, rimHeight, buildNest, buildPiece, liftOf, PAD, KEY, TILT };
 })(typeof window !== 'undefined' ? window : globalThis);
