@@ -27,6 +27,7 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
   - Native Android Share Sheet bridge for `"Fine."` sticker sharing and `.magpie.json` backups
   - Reproducible build script (`android/build-apk.sh`)
 - **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.
+- **`web/bird/`** — The 3D magpie every screen shares. `model.js` is her body, `magpie3d.js` moves her (how to drive her is at the top of that file), `three.min.js` is three.js r160 (MIT). `test/bench/bird.html` shows her on her own.
 - **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and builds/attaches `Magpie.apk` to GitHub Releases on `v*` tags.
 
 ## Running locally

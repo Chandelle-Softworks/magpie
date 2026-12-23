@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- A bench for looking at her on her own: serve the repo root and open /test/bench/bird.html -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Magpie bench</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#f5efe2}body.dark{background:#10131a}#layer{position:fixed;inset:0}#bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:6px;padding:8px}</style></head>
+<body><div id="layer"></div><div id="bar"></div>
+<script src="../../web/bird/three.min.js"></script><script src="../../web/bird/model.js"></script><script src="../../web/bird/magpie3d.js"></script>
+<script>
+const q = new URLSearchParams(location.search), layer = document.getElementById('layer'), log = [];
+document.body.classList.toggle('dark', q.has('dark'));
+const bird = Magpie3D.create({ layer, size: +(q.get('size') || 200), detail: q.get('detail') || 'full', seed: 5, still: () => q.has('still'), onEvent: (n) => log.push(n) });
+const perch = { x: innerWidth * 0.5, y: innerHeight * 0.6, facing: 'left' };
+const thing = () => { const d = document.createElement('div'); d.style.cssText = 'width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff6c8,#e0a81c 45%,#8a5a08)'; return d; };
+if (!q.has('manual')) bird.sit(perch); else bird.stop();
+let pointer = { x: 100, y: 100 };
+const spot = () => ({ x: innerWidth * (0.15 + Math.random() * 0.7), y: innerHeight * (0.2 + Math.random() * 0.5) });
+const does = { land: () => bird.land(spot()), home: () => bird.land(perch), fly: () => bird.flyTo(spot()), grab: () => bird.grab(spot(), thing), give: () => bird.give(thing()), drop: () => bird.drop(), throw: () => bird.throw({ vx: 900, vy: -700 }), eat: () => bird.eat(spot()), rummage: () => bird.rummage(), startle: () => bird.startle(), call: () => bird.call(1000), preen: () => bird.preen(), rouse: () => bird.rouse(), wipe: () => bird.wipe(), follow: () => bird.hold(() => pointer), stand: () => bird.hold(() => pointer, { stand: true }), look: () => bird.lookAt(() => pointer) };
+for (const [k, f] of Object.entries(does)) { const b = document.createElement('button'); b.textContent = k; b.onclick = f; document.getElementById('bar').append(b); }
+addEventListener('pointermove', (e) => { pointer = { x: e.clientX, y: e.clientY }; });
+</script></body></html>
