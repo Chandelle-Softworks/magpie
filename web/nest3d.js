@@ -481,7 +481,7 @@ void main(){
     }
 
     // Sharp when it lies still. Turning, it may give up some of that to keep up with the finger.
-    let ease = 1, before = 0, slow = 0, ran = 0;
+    let warm = false, ease = 1, before = 0, slow = 0, ran = 0;
     function show(v, moving = false) {
       const now = performance.now(), ms = now - before; before = now;
       if (moving && ms < 200) { slow += ms; if (++ran === 10) { if (slow / ran > 24) ease = max(0.4, ease * 0.65); slow = ran = 0; } } else slow = ran = 0;
@@ -530,6 +530,8 @@ void main(){
       for (const [id, m] of laid) if (!now.has(id)) { m.geometry.dispose(); scene.remove(m); laid.delete(id); }
       stirred = true;
       show(latest());
+      // The first loose piece takes the graphics chip a moment to get ready for. Better now than when one is picked up.
+      if (!warm) { warm = true; setTimeout(() => safely(() => { if (!gl.isContextLost()) sprite('twig', 1); }), 400); }
       return true;
     }
 
