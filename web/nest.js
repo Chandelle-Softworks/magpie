@@ -217,59 +217,78 @@
 
   const BARKS = [['#6B523C', '#B4946C'], ['#7D6248', '#C6A67B'], ['#5A4636', '#9C8263'], ['#8A7A68', '#D3C5AF']];
 
+  // plan: what a piece is made of, the same every time for a seed. svg: that plan drawn flat, for the tray and
+  // for where there is no 3D. nest3d.js makes solid ones from the same plan. All in the px of its w by h box.
+  const pick = (rand, list) => list[Math.floor(rand() * list.length)];
+  const twigs = ({ sticks, bark, lit }) => sticks.map(([d, w]) => stick(d, w, bark, lit)).join('');
+
   const PIECES = {
     twig: {
       label: 'Twig', w: 156, h: 44,
-      draw(rand) {
-        const [bark, lit] = BARKS[Math.floor(rand() * BARKS.length)];
+      plan(rand) {
+        const [bark, lit] = pick(rand, BARKS);
         const up = rand() < 0.5 ? -1 : 1, fork = 50 + rand() * 50;
-        return stick(wobble(rand, fork, 22, fork + 30, 22 + up * 15, 8), 3, bark, lit)
-          + stick(wobble(rand, fork + 30, 22, fork + 52, 22 - up * 12, 6), 2.4, bark, lit)
-          + stick(wobble(rand, 6, 22 + (rand() - 0.5) * 10, 150, 22 + (rand() - 0.5) * 10, 14), 5.2, bark, lit);
-      }
+        return {
+          bark, lit, sticks: [
+            [wobble(rand, fork, 22, fork + 30, 22 + up * 15, 8), 3],
+            [wobble(rand, fork + 30, 22, fork + 52, 22 - up * 12, 6), 2.4],
+            [wobble(rand, 6, 22 + (rand() - 0.5) * 10, 150, 22 + (rand() - 0.5) * 10, 14), 5.2]
+          ]
+        };
+      },
+      svg: twigs
     },
     branch: {
       label: 'Branch', w: 226, h: 74,
-      draw(rand) {
-        const [bark, lit] = BARKS[Math.floor(rand() * BARKS.length)];
+      plan(rand) {
+        const [bark, lit] = pick(rand, BARKS);
         const up = rand() < 0.5 ? -1 : 1, y = 37 + up * 8;
-        const knot = 60 + rand() * 30;
-        return stick(wobble(rand, 96, y, 176, y - up * 32, 14), 5.4, bark, lit)
-          + stick(wobble(rand, 146, y - up * 19, 160, y - up * 38, 5), 3, bark, lit)
-          + stick(wobble(rand, 136, y, 168, y + up * 15, 6), 3.4, bark, lit)
-          + stick(wobble(rand, 8, y + (rand() - 0.5) * 8, 218, y + (rand() - 0.5) * 8, 18), 9.6, bark, lit)
-          + `<ellipse cx="${n1(knot)}" cy="${n1(y)}" rx="4" ry="2.4" fill="#2A201A"/>`;
-      }
+        const knot = { x: 60 + rand() * 30, y };
+        return {
+          bark, lit, knot, sticks: [
+            [wobble(rand, 96, y, 176, y - up * 32, 14), 5.4],
+            [wobble(rand, 146, y - up * 19, 160, y - up * 38, 5), 3],
+            [wobble(rand, 136, y, 168, y + up * 15, 6), 3.4],
+            [wobble(rand, 8, y + (rand() - 0.5) * 8, 218, y + (rand() - 0.5) * 8, 18), 9.6]
+          ]
+        };
+      },
+      svg: (p) => twigs(p) + `<ellipse cx="${n1(p.knot.x)}" cy="${n1(p.knot.y)}" rx="4" ry="2.4" fill="#2A201A"/>`
     },
     grass: {
       label: 'Grass', w: 150, h: 60,
-      draw(rand) {
-        let out = '';
+      plan(rand) {
+        const blades = [];
         for (let i = 0; i < 15; i++) {
-          const x = 4 + rand() * 24, tone = STRAW[Math.floor(rand() * STRAW.length)];
+          const x = 4 + rand() * 24, tone = pick(rand, STRAW);
           const d = wobble(rand, x, 30 + (rand() - 0.5) * 16, 116 + rand() * 30, 30 + (rand() - 0.5) * 48, 22);
-          out += `<path d="${d}" fill="none" stroke="#1D1612" stroke-width="3.4" stroke-linecap="round" opacity=".45"/><path d="${d}" fill="none" stroke="${tone}" stroke-width="${n1(1.5 + rand())}" stroke-linecap="round"/>`;
+          blades.push([d, 1.5 + rand(), tone]);
         }
-        return out + `<path d="M62 18Q67 30 61 43" fill="none" stroke="#C9AE72" stroke-width="3" stroke-linecap="round"/>`;
-      }
+        return { blades, tie: 'M62 18Q67 30 61 43' };
+      },
+      svg: ({ blades, tie }) => blades.map(([d, w, tone]) => `<path d="${d}" fill="none" stroke="#1D1612" stroke-width="3.4" stroke-linecap="round" opacity=".45"/><path d="${d}" fill="none" stroke="${tone}" stroke-width="${n1(w)}" stroke-linecap="round"/>`).join('')
+        + `<path d="${tie}" fill="none" stroke="#C9AE72" stroke-width="3" stroke-linecap="round"/>`
     },
     moss: {
       label: 'Moss', w: 104, h: 66,
-      draw(rand) {
-        const greens = ['#3F5A34', '#4F6E3E', '#64874A', '#7C9F58', '#93B568'];
-        let out = '<ellipse cx="52" cy="38" rx="42" ry="22" fill="#24331F"/>';
+      plan(rand) {
+        const greens = ['#3F5A34', '#4F6E3E', '#64874A', '#7C9F58', '#93B568'], tufts = [];
         for (let i = 0; i < 74; i++) {
           const a = rand() * Math.PI * 2, r = Math.sqrt(rand()), k = i / 74;
-          out += `<circle cx="${n1(52 + Math.cos(a) * r * 44)}" cy="${n1(36 - k * 5 + Math.sin(a) * r * 23)}" r="${n1(5.4 - k * 3.2)}" fill="${greens[Math.min(4, Math.floor(k * 4 + rand() * 1.4))]}"/>`;
+          tufts.push({ x: 52 + Math.cos(a) * r * 44, y: 36 - k * 5 + Math.sin(a) * r * 23, r: 5.4 - k * 3.2, tone: greens[Math.min(4, Math.floor(k * 4 + rand() * 1.4))] });
         }
-        return out;
-      }
+        return { tufts };
+      },
+      svg: ({ tufts }) => '<ellipse cx="52" cy="38" rx="42" ry="22" fill="#24331F"/>'
+        + tufts.map((t) => `<circle cx="${n1(t.x)}" cy="${n1(t.y)}" r="${n1(t.r)}" fill="${t.tone}"/>`).join('')
     },
     leaf: {
       label: 'Leaf', w: 112, h: 58,
-      draw(rand) {
-        const [edge, face, vein] = [['#6B2F1C', '#B4552B', '#E79A5B'], ['#6D4E14', '#C08A26', '#F0CC74'], ['#2E4526', '#5D7F3F', '#A7C67A'], ['#4C2A22', '#8A4636', '#CC8A70']][Math.floor(rand() * 4)];
-        const b = (rand() - 0.5) * 10;
+      plan(rand) {
+        const [edge, face, vein] = pick(rand, [['#6B2F1C', '#B4552B', '#E79A5B'], ['#6D4E14', '#C08A26', '#F0CC74'], ['#2E4526', '#5D7F3F', '#A7C67A'], ['#4C2A22', '#8A4636', '#CC8A70']]);
+        return { edge, face, vein, b: (rand() - 0.5) * 10 };
+      },
+      svg({ edge, face, vein, b }) {
         let veins = '';
         for (let x = 38; x < 88; x += 12) veins += `M${x} 29L${x + 9} ${n1(18 + (x - 38) * 0.08)}M${x} 29L${x + 9} ${n1(40 - (x - 38) * 0.08)}`;
         return `<path d="M22 29C36 ${n1(4 + b)} 78 ${n1(4 - b)} 107 29C78 ${n1(54 - b)} 36 ${n1(54 + b)} 22 29Z" fill="${face}" stroke="${edge}" stroke-width="1.8"/>`
@@ -279,36 +298,36 @@
     },
     feather: {
       label: 'Feather', w: 146, h: 46,
-      draw(rand) {
-        const [dark, face, sheen, quill] = [['#0E1B30', '#1F6F78', '#5BE0D0', '#DCE9EC'], ['#101B38', '#27509A', '#6FB6F5', '#DCE6F4'], ['#8F8573', '#EDE5D4', '#FFFDF6', '#A89C86']][Math.floor(rand() * 3)];
-        const c = (rand() - 0.5) * 8;
-        let barbs = '';
-        for (let x = 44; x < 128; x += 7) barbs += `M${x} 23L${x + 9} ${n1(12 + rand() * 3)}M${x} 23L${x + 9} ${n1(32 + rand() * 3)}`;
-        return `<path d="M28 23C46 ${n1(1 + c)} 104 ${n1(2 - c)} 142 ${n1(20 + c)}C112 ${n1(45 - c)} 52 ${n1(45 + c)} 28 23Z" fill="${face}" stroke="${dark}" stroke-width="1.6"/>`
-          + `<path d="M34 21C56 ${n1(5 + c)} 104 ${n1(5 - c)} 134 ${n1(18 + c)}C104 16 60 16 34 21Z" fill="${sheen}" opacity=".38"/>`
-          + `<path d="${barbs}" stroke="${dark}" stroke-width="1" opacity=".4"/>`
-          + `<path d="M4 25Q60 21 138 ${n1(20 + c)}" fill="none" stroke="${quill}" stroke-width="2" stroke-linecap="round"/>`;
-      }
+      plan(rand) {
+        const [dark, face, sheen, quill] = pick(rand, [['#0E1B30', '#1F6F78', '#5BE0D0', '#DCE9EC'], ['#101B38', '#27509A', '#6FB6F5', '#DCE6F4'], ['#8F8573', '#EDE5D4', '#FFFDF6', '#A89C86']]);
+        const c = (rand() - 0.5) * 8, barbs = [];
+        for (let x = 44; x < 128; x += 7) barbs.push([x, 12 + rand() * 3, 32 + rand() * 3]);
+        return { dark, face, sheen, quill, c, barbs };
+      },
+      svg: ({ dark, face, sheen, quill, c, barbs }) => `<path d="M28 23C46 ${n1(1 + c)} 104 ${n1(2 - c)} 142 ${n1(20 + c)}C112 ${n1(45 - c)} 52 ${n1(45 + c)} 28 23Z" fill="${face}" stroke="${dark}" stroke-width="1.6"/>`
+        + `<path d="M34 21C56 ${n1(5 + c)} 104 ${n1(5 - c)} 134 ${n1(18 + c)}C104 16 60 16 34 21Z" fill="${sheen}" opacity=".38"/>`
+        + `<path d="${barbs.map(([x, up, down]) => `M${x} 23L${x + 9} ${n1(up)}M${x} 23L${x + 9} ${n1(down)}`).join('')}" stroke="${dark}" stroke-width="1" opacity=".4"/>`
+        + `<path d="M4 25Q60 21 138 ${n1(20 + c)}" fill="none" stroke="${quill}" stroke-width="2" stroke-linecap="round"/>`
     },
     berries: {
       label: 'Berries', w: 126, h: 66,
-      draw(rand) {
-        const [bark, lit] = BARKS[Math.floor(rand() * BARKS.length)];
-        const [skin, dark] = [['#C2263A', '#6E1220'], ['#D9622B', '#7A2E10'], ['#3E56A8', '#1C2A5C']][Math.floor(rand() * 3)];
-        let stems = '', fruit = '';
-        for (let i = 0; i < 6; i++) {
-          const x = 46 + i * 13 + rand() * 5, y = 33 + (i % 2 ? 1 : -1) * (13 + rand() * 7), r = 6 + rand() * 2;
-          stems += `M${n1(x - 9)} 33L${n1(x)} ${n1(y)}`;
-          fruit += `<circle cx="${n1(x)}" cy="${n1(y)}" r="${n1(r)}" fill="${skin}" stroke="${dark}" stroke-width="1.4"/><circle cx="${n1(x - r * 0.3)}" cy="${n1(y - r * 0.35)}" r="${n1(r * 0.28)}" fill="#fff" opacity=".8"/>`;
-        }
-        return `<path d="${stems}" stroke="${bark}" stroke-width="2"/>` + stick(wobble(rand, 5, 33, 118, 33, 9), 4, bark, lit) + fruit;
-      }
+      plan(rand) {
+        const [bark, lit] = pick(rand, BARKS);
+        const [skin, dark] = pick(rand, [['#C2263A', '#6E1220'], ['#D9622B', '#7A2E10'], ['#3E56A8', '#1C2A5C']]), fruit = [];
+        for (let i = 0; i < 6; i++) fruit.push({ x: 46 + i * 13 + rand() * 5, y: 33 + (i % 2 ? 1 : -1) * (13 + rand() * 7), r: 6 + rand() * 2 });
+        return { bark, lit, skin, dark, fruit, sticks: [[wobble(rand, 5, 33, 118, 33, 9), 4]] };
+      },
+      svg: (p) => `<path d="${p.fruit.map(({ x, y }) => `M${n1(x - 9)} 33L${n1(x)} ${n1(y)}`).join('')}" stroke="${p.bark}" stroke-width="2"/>` + twigs(p)
+        + p.fruit.map(({ x, y, r }) => `<circle cx="${n1(x)}" cy="${n1(y)}" r="${n1(r)}" fill="${p.skin}" stroke="${p.dark}" stroke-width="1.4"/><circle cx="${n1(x - r * 0.3)}" cy="${n1(y - r * 0.35)}" r="${n1(r * 0.28)}" fill="#fff" opacity=".8"/>`).join('')
     },
     ribbon: {
       label: 'Ribbon', w: 156, h: 62,
-      draw(rand) {
-        const [face, back] = [['#D23B4E', '#8A1F30'], ['#F4C430', '#A87B15'], ['#2FA79E', '#176660'], ['#C9D3E2', '#7F8CA3']][Math.floor(rand() * 4)];
-        const s = 12 + rand() * 7, w = 12;
+      plan(rand) {
+        const [face, back] = pick(rand, [['#D23B4E', '#8A1F30'], ['#F4C430', '#A87B15'], ['#2FA79E', '#176660'], ['#C9D3E2', '#7F8CA3']]);
+        return { face, back, s: 12 + rand() * 7 };
+      },
+      svg({ face, back, s }) {
+        const w = 12;
         const top = `M6 31C22 ${n1(31 - s * 1.6)} 40 ${n1(31 - s * 1.6)} 54 31S86 ${n1(31 + s * 1.6)} 102 31S132 ${n1(31 - s * 1.3)} 150 ${n1(27)}`;
         const line = (stroke, width, extra = '') => `<path d="${top}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round" ${extra}/>`;
         return line('#1A1216', w + 2, 'opacity=".5" transform="translate(0 2)"') + line(back, w) + line(face, w - 3.4, 'transform="translate(0 -1.4)"')
@@ -321,9 +340,14 @@
     return Object.prototype.hasOwnProperty.call(PIECES, kind);
   }
 
+  function piecePlan(kind, seed) {
+    const { w, h, plan } = PIECES[kind];
+    return { w, h, ...plan(seeded(Number(seed) || 0)) };
+  }
+
   function pieceSvg(kind, seed) {
-    const { w, h, draw } = PIECES[kind];
-    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${draw(seeded(Number(seed) || 0))}</svg>`;
+    const { w, h, svg } = PIECES[kind];
+    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${svg(piecePlan(kind, seed))}</svg>`;
   }
 
   // ---- Turning ----
@@ -356,7 +380,7 @@
 
   global.MagpieNest = {
     seeded, hash, rimShape, rimPoint, rimSpot, weave, paint,
-    kinds: Object.keys(PIECES), label: (kind) => PIECES[kind].label, isPiece, pieceSvg,
+    kinds: Object.keys(PIECES), label: (kind) => PIECES[kind].label, isPiece, pieceSvg, piecePlan, STRAW,
     normalAngle, snapAngle, clampScale, twist
   };
 })(typeof window !== 'undefined' ? window : globalThis);

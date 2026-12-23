@@ -315,7 +315,10 @@
   const wings = MagpieNestBird.create({ layer: $('magpie-layer'), place: herPlace, still, onEvent: tell, onFrame: aroundHer })
     || MagpieWings.create({ layer: $('flight-layer'), perch: $('nest-watcher'), still });
   document.body.classList.toggle('bird3d', wings.solid);
-  if (wings.solid) $('empty-branch').innerHTML = MagpieNest.pieceSvg('branch', 11);
+  // The nest in the round, drawn with her light. Without it nest.js draws the flat one.
+  let nest3d = wings.solid && window.MagpieNest3D ? MagpieNest3D.create(wings.bird.renderer, { onBusy: wings.bird.busy, onBack: () => { wovenNest = ''; if (!state.isGridView) drawNest(); } }) : null;
+  document.body.classList.toggle('solid-nest', Boolean(nest3d));
+  if (wings.solid) $('empty-branch').append(pieceLook('branch', 11));
 
   // Where she belongs when there is nothing to do: feet on something real, or null for off the page
   function herPlace() {
@@ -334,7 +337,8 @@
   }
 
   // The parts of the page a finger can touch her by go where she goes
-  function aroundHer({ body, mode }) {
+  function aroundHer({ body, feet, mode }) {
+    castShadow(body, feet, mode);
     const watcher = $('nest-watcher'), knob = $('turn-knob');
     const place = (el, box) => { el.style.left = `${body.x - box.left}px`; el.style.top = `${body.y - box.top}px`; };
     if (!knob.classList.contains('hidden')) place(knob, $('nest-canvas').getBoundingClientRect());
@@ -342,6 +346,16 @@
       place(watcher, $('nest-canvas').getBoundingClientRect());
       watcher.classList.toggle('away', mode !== 'stand');
     }
+  }
+
+  // Her shadow on the nest, down and to the right of her like every other
+  function castShadow(body, feet, mode) {
+    const el = $('her-shadow'), standing = mode === 'stand', box = nest3d && state.finds.length && !state.isGridView && mode !== 'away' ? $('nest-canvas').getBoundingClientRect() : null;
+    const from = standing ? feet : body, dx = standing ? 16 : 46, dy = standing ? 5 : 72;
+    const on = Boolean(box) && from.x > box.left && from.x < box.right && from.y > box.top && from.y < box.bottom;
+    el.classList.toggle('near', on && standing);
+    el.classList.toggle('far', on && !standing);
+    if (on) el.style.transform = `translate(${(from.x - box.left + dx).toFixed(1)}px, ${(from.y - box.top + dy).toFixed(1)}px)`;
   }
 
   // Where the middle of something in the nest is right now, mid-animation or not
@@ -608,7 +622,23 @@
     img.src = find.stickerDataUrl;
     img.alt = find.note || find.fontName || find.title || 'Shiny find';
     img.draggable = false;
-    return img;
+    return MagpieDepth.wrap(img);
+  }
+
+  // Keeps the light coming from the same side while a thing turns
+  let litAt = 0;
+  function relight(el, thing, now = true) {
+    const cut = el.querySelector('.cut'), angle = thing.angle ?? 0;
+    if (cut) { MagpieDepth.light(cut, angle); return; }
+    const look = el.querySelector('.piece-look');
+    if (look) lightLook(look, angle, thing.scale, now);
+  }
+
+  function lightLook(look, angle, scale, now = true) {
+    if (!nest3d || Math.abs((look.angle ?? 999) - angle) < 4 || (!now && performance.now() - litAt < 90)) return;
+    litAt = performance.now();
+    if (nest3d.sprite(look.dataset.kind, look.dataset.seed, { angle, scale, canvas: look.firstChild })) look.angle = angle;
+    else if (!nest3d.away()) flatNest();
   }
 
   function render() {
@@ -737,6 +767,7 @@
       el.style.top = `${py}px`;
       el.style.zIndex = String(find.zIndex || 10);
       el.style.transform = restingPose(find);
+      relight(el, find);
 
       if (state.justStashedId === find.id) {
         state.justStashedId = null;
@@ -785,7 +816,9 @@
       join(e);
       trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
       raise(thing);
+      relight(el, thing);
       el.classList.add('dragging');
+      drawNest();
       el.style.transform = restingPose(thing, 1.07);
     });
 
@@ -803,6 +836,7 @@
         thing.scale = MagpieNest.clampScale(start.scale * zoom);
         held = { x: start.x + dx, y: start.y + dy };
         el.style.transform = restingPose(thing, 1.07);
+        relight(el, thing, false);
       } else {
         const dx = finger.x - start.at[0].x, dy = finger.y - start.at[0].y;
         if (!moved && Math.hypot(dx, dy) > 6) {
@@ -839,6 +873,7 @@
         setTimeout(() => el.classList.remove('settling'), 280);
       }
       el.style.transform = restingPose(thing);
+      relight(el, thing);
       if (moved) save(thing);
       if (moved || state.building) pick({ el, get, save });
       if (!moved && !state.building) wings.home();
@@ -859,6 +894,7 @@
       if (e.shiftKey) t.angle = MagpieNest.normalAngle((t.angle || 0) + (delta > 0 ? 7 : -7));
       else t.scale = MagpieNest.clampScale((t.scale || 1) + (delta > 0 ? -0.07 : 0.07));
       el.style.transform = restingPose(t);
+      relight(el, t);
       save(t);
       if (state.picked && state.picked.el === el) { placeKnob(); restKnob(); }
       else pick({ el, get, save });
@@ -869,7 +905,9 @@
   function pick(picked) {
     if (state.picked) state.picked.el.classList.remove('picked');
     state.picked = picked;
+    relight(picked.el, picked.get());
     picked.el.classList.add('picked');
+    drawNest();
     $('btn-piece-out').disabled = !state.building;
     placeKnob();
     restKnob();
@@ -880,6 +918,7 @@
     clearTimeout(state.knobTimer);
     if (state.picked) state.picked.el.classList.remove('picked');
     state.picked = null;
+    drawNest();
     $('turn-knob').classList.add('hidden');
     $('turn-hint').classList.add('hidden');
     if (!state.flight && !(held && isHolding(held))) wings.home();
@@ -942,6 +981,7 @@
       if (!turning || e.pointerId !== turning.id) return;
       turning.thing.angle = MagpieNest.snapAngle(turning.angle + turning.bearing(e) - turning.from);
       turning.p.el.style.transform = restingPose(turning.thing);
+      relight(turning.p.el, turning.thing, false);
       const { el, corner } = turning.p, { thing } = turning, canvas = $('nest-canvas');
       const middle = { x: (thing.x ?? 0.5) * canvas.clientWidth, y: (thing.y ?? 0.5) * canvas.clientHeight };
       drawTurnHint(middle, MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle, thing.scale ?? 1, corner, reachOf(el)));
@@ -951,6 +991,7 @@
       const { p, thing } = turning;
       turning = null;
       p.el.classList.remove('dragging');
+      relight(p.el, thing);
       p.save(thing);
       haptic('tap');
       placeKnob();
@@ -965,6 +1006,7 @@
       const { el, get, save } = state.picked, thing = get();
       thing.angle = MagpieNest.normalAngle((thing.angle ?? 0) + step);
       el.style.transform = restingPose(thing);
+      relight(el, thing);
       save(thing);
       placeKnob();
       restKnob();
@@ -984,10 +1026,76 @@
   let drawnNest = '';
   function drawNest() {
     const canvas = $('nest-canvas'), w = canvas.clientWidth, h = canvas.clientHeight;
+    if (nest3d && w && h) { weaveNest(w, h); return; }
     const key = `${state.activeNestId} ${w}x${h}`;
     if (!w || !h || key === drawnNest) return;
     drawnNest = key;
     MagpieNest.paint($('nest-back'), $('nest-front'), w, h, MagpieNest.hash(state.activeNestId));
+  }
+
+  // The solid nest is drawn again whenever a piece in it changes. A piece that is held or chosen lies loose on
+  // top; let go, it is woven in with twigs over it.
+  let wovenNest = '', shownNest = '';
+  function weaveNest(w, h) {
+    const nest = activeNest(), back = $('nest-back');
+    if (!nest || state.isGridView) return;
+    const els = new Map([...$('nest-pieces').children].map((el) => [el.dataset.id, el]));
+    const loose = (id) => { const el = els.get(id); return Boolean(el) && (el.classList.contains('dragging') || el.classList.contains('picked')); };
+    const pieces = (nest.pieces || []).filter((p) => MagpieNest.isPiece(p.kind) && !loose(p.id)).map(({ id, kind, seed, x, y, angle, scale }) => ({ id, kind, seed, x, y, angle, scale }));
+    const key = JSON.stringify([nest.id, w, h, window.devicePixelRatio, pieces]);
+    if (key === wovenNest) return;
+    wovenNest = key;
+    if (shownNest !== nest.id) back.classList.add('bare');
+    nest3d.draw(back, w, h, MagpieNest.hash(nest.id), pieces).then((drawn) => {
+      if (drawn === null) { if (!nest3d || !nest3d.away()) flatNest(); return; }
+      if (!drawn) return;
+      shownNest = nest.id;
+      back.classList.remove('bare');
+      const ids = new Set(pieces.map((p) => p.id));
+      for (const el of $('nest-pieces').children) el.classList.toggle('woven', ids.has(el.dataset.id));
+    });
+  }
+
+  // The graphics chip gave up: on with the drawn nest, so that nobody is left without one
+  function flatNest() {
+    if (!nest3d) return;
+    nest3d = null;
+    document.body.classList.remove('solid-nest');
+    $('nest-back').classList.remove('bare');
+    for (const look of document.querySelectorAll('.piece-look')) look.innerHTML = MagpieNest.pieceSvg(look.dataset.kind, look.dataset.seed);
+    for (const el of $('nest-pieces').children) el.classList.remove('woven');
+    drawNest();
+  }
+
+  // A piece on its own. In the round it is only drawn once it is wanted: in the nest it is part of the nest.
+  function pieceLook(kind, seed, draw = true) {
+    const look = document.createElement('div');
+    look.className = 'piece-look';
+    look.dataset.kind = kind;
+    look.dataset.seed = seed;
+    if (!nest3d) { look.innerHTML = MagpieNest.pieceSvg(kind, seed); return look; }
+    const { w, h } = MagpieNest.piecePlan(kind, seed), pad = MagpieNest3D.PAD, canvas = document.createElement('canvas');
+    look.style.width = `${w}px`;
+    look.style.maxWidth = '100%';
+    look.style.aspectRatio = `${w} / ${h}`;
+    canvas.style.cssText = `left:${(-100 * pad) / w}%;top:${(-100 * pad) / h}%;width:${100 + (200 * pad) / w}%;height:${100 + (200 * pad) / h}%`;
+    look.append(canvas);
+    if (draw) nest3d.ready.then(() => lightLook(look, 0, 1));
+    return look;
+  }
+
+  // What the tray shows. Drawn when building first starts.
+  // One at a time, so the tray opens at once.
+  async function fillTray() {
+    const chips = [...$('build-tray').querySelectorAll('.piece-chip:not(.filled)')];
+    for (const chip of chips) { chip.classList.add('filled'); chip.prepend(document.createElement('canvas')); }
+    for (const chip of chips) {
+      await new Promise((r) => setTimeout(r, 16));
+      const { kind } = chip.dataset;
+      if (nest3d && nest3d.sprite(kind, 7, { pad: 3, canvas: chip.firstChild })) continue;
+      chip.firstChild.remove();
+      chip.insertAdjacentHTML('afterbegin', MagpieNest.pieceSvg(kind, 7));
+    }
   }
 
   function activeNest() {
@@ -1017,7 +1125,7 @@
         el = document.createElement('div');
         el.className = 'nest-piece';
         el.dataset.id = piece.id;
-        el.innerHTML = MagpieNest.pieceSvg(piece.kind, piece.seed);
+        el.append(pieceLook(piece.kind, piece.seed, false));
         const get = () => (home().pieces || []).find((p) => p.id === piece.id) || piece;
         attachHandling(el, {
           get,
@@ -1073,6 +1181,7 @@
     $('app').classList.toggle('building', on);
     $('build-bar').classList.toggle('hidden', !on);
     $('build-tray').classList.toggle('hidden', !on);
+    if (on) fillTray();
     if (on && !tossUndoShowing()) showToast('Tap a piece, or drag it in.');
     render();
   }
@@ -1083,7 +1192,10 @@
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'piece-chip';
-      chip.innerHTML = `${MagpieNest.pieceSvg(kind, 7)}<span>${MagpieNest.label(kind)}</span>`;
+      const label = document.createElement('span');
+      label.textContent = MagpieNest.label(kind);
+      chip.dataset.kind = kind;
+      chip.append(label);
       let from = null, dragged = false;
 
       // Pulled up out of the tray it comes along under the finger; sideways scrolls the tray
@@ -1848,7 +1960,9 @@
       const rect = el.getBoundingClientRect();
       const from = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       const { points, duration, spin } = MagpieFlight.throwPath(from.x, from.y, vx, vy, window.innerWidth, window.innerHeight, 160);
-      const flung = el.cloneNode(true);
+      const flung = el.cloneNode(true), drawn = el.querySelectorAll('canvas');
+      flung.querySelectorAll('canvas').forEach((c, i) => { if (drawn[i].width && drawn[i].height) c.getContext('2d').drawImage(drawn[i], 0, 0); });
+      flung.classList.remove('woven');
       flung.removeAttribute('data-id');
       flung.style.left = '0';
       flung.style.top = '0';
@@ -1941,14 +2055,18 @@
     $('swatch-detail').classList.add('hidden');
 
     if (find.kind === 'color') {
-      $('insp-img').classList.add('hidden');
+      $('insp-find').classList.add('hidden');
       const chip = $('insp-paint-chip');
       chip.classList.remove('hidden');
       chip.innerHTML = `<div class="paint-chip-swatch" style="height:105px;background:${find.hex}"></div><div class="paint-chip-hex" style="font-size:0.95rem">${find.hex}</div><div class="paint-chip-name" style="font-size:0.84rem">${escapeHtml(find.colorName || '')}</div>`;
     } else {
       $('insp-paint-chip').classList.add('hidden');
-      $('insp-img').classList.remove('hidden');
-      $('insp-img').src = find.stickerDataUrl;
+      const img = document.createElement('img');
+      img.className = 'insp-img';
+      img.alt = 'Selected find';
+      img.src = find.stickerDataUrl;
+      $('insp-find').classList.remove('hidden');
+      $('insp-find').replaceChildren(MagpieDepth.wrap(img));
     }
     document.querySelectorAll('.level-btn').forEach((b) => b.classList.toggle('active', b.dataset.level === find.level));
 

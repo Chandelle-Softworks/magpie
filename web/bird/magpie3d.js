@@ -408,9 +408,9 @@
       if (canvas.width !== Math.floor(boxPx * want) || pr !== want) { pr = want; R.setPixelRatio(pr); R.setSize(boxPx, boxPx, own); }
       if (own) canvas.style.left = canvas.style.top = `${-boxPx / 2}px`; dirty = true;
     }
-    let scaleDown = 1;
+    let scaleDown = 1, busyTill = 0;
     function pace(ms) {                 // only ever steps down, and never below a clear picture
-      if (ms > 200) return; sum += ms; if (++count < 60) return; avg = sum / count; sum = count = 0;
+      if (ms > 200 || performance.now() < busyTill) return; sum += ms; if (++count < 60) return; avg = sum / count; sum = count = 0;
       if (avg > 22 && pr > 1 && scaleDown > 0.5) { scaleDown *= avg > 34 ? 0.7 : 0.85; fit(); }
     }
     function draw() {
@@ -518,6 +518,9 @@
       light(o) { Object.assign(light, o); wakeUp(); },
       show(on = true) { shown = on; if (own) el.style.visibility = on ? '' : 'hidden'; if (loot?.dom) loot.node.style.visibility = on ? '' : 'hidden'; if (on) wakeUp(); },
       where, position: () => where().bill,
+      // The page has one WebGL context. nest3d.js borrows it now and then to draw into targets of its own.
+      get renderer() { return R; },
+      busy() { busyTill = performance.now() + 400; },   // slow frames just now are not her doing: she stays sharp
       get carrying() { return loot ? loot.node : null; }, get mode() { return mode; }, get size() { return size; },
       stats: () => ({ drawn, frameMs: avg, pixelRatio: pr, feathers: body.feathers, triangles: R.info.render.triangles }),
       // For tests: turn her head at once, { yaw, roll, gaze }

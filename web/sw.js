@@ -15,6 +15,8 @@ const ASSETS = [
   './bird/model.js',
   './bird/magpie3d.js',
   './nestbird.js',
+  './nest3d.js',
+  './depth.js',
   './sounds.js',
   './sounds/call-1.wav',
   './sounds/call-2.wav',

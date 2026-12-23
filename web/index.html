@@ -90,11 +90,13 @@
 
       <!-- Messy Nest Surface -->
       <div id="nest-canvas" class="nest-canvas" aria-label="Your Magpie nest">
-        <!-- The woven nest: drawn by nest.js, with the pieces built into it between the two layers of twigs -->
+        <!-- The woven nest. nest3d.js draws all of it on the first canvas, pieces and all; a piece in the hand is
+             in nest-pieces. Where there is no 3D nest.js draws it, with the pieces between two layers of twigs. -->
         <div class="nest-environment" id="nest-environment" aria-hidden="true">
           <canvas id="nest-back" class="nest-weave"></canvas>
           <div id="nest-pieces" class="nest-pieces"></div>
           <canvas id="nest-front" class="nest-weave"></canvas>
+          <div id="her-shadow" class="her-shadow"></div>
         </div>
 
         <button id="btn-build" class="build-btn" type="button">
@@ -271,7 +273,7 @@
       <div class="sheet">
         <div class="sheet-handle"></div>
         <div class="inspector-preview-box">
-          <img id="insp-img" alt="Selected find" class="insp-img" />
+          <div id="insp-find" class="insp-find"></div>
           <div id="insp-paint-chip" class="paint-chip-large hidden"></div>
         </div>
 
@@ -436,6 +438,8 @@
   <script src="bird/model.js"></script>
   <script src="bird/magpie3d.js"></script>
   <script src="nestbird.js"></script>
+  <script src="nest3d.js"></script>
+  <script src="depth.js"></script>
   <script src="sounds.js"></script>
   <script src="app.js"></script>
 </body>
