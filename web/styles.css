@@ -150,7 +150,7 @@ html, body {
 .building .nest-piece { pointer-events: auto; }
 .building .nest-item { pointer-events: none; opacity: 0.22; }
 .building .nest-watcher { pointer-events: none; }
-.building #btn-build, .building .empty-state, .building .layer-bar, .building .bottom-dock,
+.building .build-btn, .building .empty-state, .building .layer-bar, .building .bottom-dock,
 .building .brand-lockup, .building .top-actions, .building .glint-bar { display: none; }
 
 .build-btn {
@@ -159,6 +159,7 @@ html, body {
   border: 1px solid var(--border); background: rgba(21, 34, 59, 0.9); color: var(--cream);
   font-family: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; backdrop-filter: blur(10px);
 }
+.build-btn.right { left: auto; right: 14px; }
 .build-btn:active { transform: scale(0.94); }
 .build-bar { flex: 1; display: flex; align-items: center; justify-content: space-between; height: 40px; }
 .build-bar .btn-gold { padding: 9px 22px; font-size: 0.86rem; box-shadow: none; }

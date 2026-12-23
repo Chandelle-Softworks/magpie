@@ -170,8 +170,8 @@
     if (!perchBridge) return;
     const { out, auto } = JSON.parse(perchBridge.perchStatus());
     $('perch-out').classList.remove('hidden');
-    $('btn-perch').textContent = out ? 'Call her home' : 'Send her out';
-    $('btn-perch').dataset.out = out ? '1' : '';
+    $('btn-nest-perch').classList.remove('hidden');
+    $('btn-perch').textContent = $('nest-perch-label').textContent = out ? 'Call her home' : 'Send her out';
     $('toggle-perch-auto').checked = auto;
   }
 
@@ -2369,9 +2369,9 @@
       refreshPerchUI();
       $('settings-modal').classList.remove('hidden');
     });
-    $('btn-perch').addEventListener('click', () => {
+    for (const id of ['btn-perch', 'btn-nest-perch']) $(id).addEventListener('click', () => {
       if (!perchBridge) return;
-      if ($('btn-perch').dataset.out) perchBridge.stopPerch();
+      if (JSON.parse(perchBridge.perchStatus()).out) perchBridge.stopPerch();
       else perchBridge.startPerch();
     });
     $('toggle-perch-auto').addEventListener('change', (e) => { if (perchBridge) perchBridge.setPerchAuto(e.target.checked); });
