@@ -7,6 +7,7 @@ import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.SoundPool;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.IOException;
@@ -25,6 +26,10 @@ final class Voice {
     private static final String PREFS = "magpie_sounds";
     /** How long each call lasts in ms, as in web/sounds.js. */
     private static final int[] CALL_MS = {560, 800, 860, 660};
+
+    /** She calls now and then, not with every bubble. As in web/sounds.js. */
+    private static final long CALL_REST_MS = 60000;
+    private static long calledAt = -CALL_REST_MS;
 
     private final Context context;
     private final AudioManager audio;
@@ -72,12 +77,14 @@ final class Voice {
 
     /** One of her calls. Returns how long it lasts in ms, for her bill to move to, or 0 if she kept quiet. */
     int call() {
-        if (!welcome()) return 0;
+        long now = SystemClock.elapsedRealtime();
+        if (now - calledAt < CALL_REST_MS || !welcome()) return 0;
         int i = random.nextInt(CALL_MS.length);
         if (i == last) i = (i + 1) % CALL_MS.length;
         Integer id = sounds.get("call-" + (i + 1));
         if (id == null || !loaded.contains(id) || pool.play(id, 0.6f, 0.6f, 1, 0, 1f) == 0) return 0;
         last = i;
+        calledAt = now;
         return CALL_MS[i];
     }
 
