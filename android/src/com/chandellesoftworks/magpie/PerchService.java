@@ -80,6 +80,9 @@ public class PerchService extends Service {
     private static final long MOVING_LOOK_MS = 900;
     /** Long enough for a frame without her in it. */
     private static final long BLINK_MS = 180;
+    /** A look that takes longer than this is not coming back. */
+    private static final long LOST_MS = 45000;
+    private static final long BUBBLE_MS = 5000;
     private static final int CAPTURE_SHORT_SIDE = 720;
     private static final int THUMB_W = 24, THUMB_H = 48;
     /** Average change in brightness (0 to 255) of the small picture that counts as something new. */
@@ -118,6 +121,11 @@ public class PerchService extends Service {
     private volatile boolean nestOpen;
     private volatile boolean auto;
     private volatile boolean hungry;
+    private volatile String waking = "opening"; // how far the page has got
+    private boolean sharedInView = true;  // false when only one app is shared and another is open
+    private int retries;
+    private volatile TextView bubble;
+    private ValueAnimator pondering;
     private boolean askNext;              // tapped while she was looking around for herself
     private boolean leaving;
 
@@ -237,6 +245,8 @@ public class PerchService extends Service {
             p.stop();
         }
         captureThread.quitSafely();
+        if (pondering != null) pondering.cancel();
+        if (bubble != null) windows.removeView(bubble);
         if (homeSpot != null) windows.removeView(homeSpot);
         if (bird != null) windows.removeView(bird);
         if (hanging != null) windows.removeView(hanging);
@@ -289,7 +299,39 @@ public class PerchService extends Service {
         if (live == this && bird != null) getSystemService(NotificationManager.class).notify(NOTE, note());
     }
 
-    private void say(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
+    /** Android hides toasts from an app whose notifications are off, so while she is out she speaks for herself. */
+    private void say(String text) {
+        if (bird == null || nestOpen || leaving) {
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+            return;
+        }
+        hush.run();
+        main.removeCallbacks(hush);
+        bubble = new TextView(this);
+        bubble.setText(text);
+        bubble.setTextSize(14);
+        bubble.setTextColor(0xFF0D1526);
+        int pad = Math.round(12 * dp);
+        bubble.setPadding(pad, pad * 3 / 4, pad, pad * 3 / 4);
+        GradientDrawable paper = new GradientDrawable();
+        paper.setColor(0xFFF8F1E0);
+        paper.setCornerRadius(14 * dp);
+        bubble.setBackground(paper);
+        bubble.setMaxWidth(Math.round(Math.min(260 * dp, screenW - 100 * dp)));
+        bubble.setOnClickListener(v -> hush.run());
+        bubble.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int w = bubble.getMeasuredWidth(), h = bubble.getMeasuredHeight();
+        WindowManager.LayoutParams p = overlay(w, h);
+        p.x = Math.round(x < screenW / 2f ? homeX() + 40 * dp : homeX() - 40 * dp - w);
+        p.y = Math.round(homeY() - h / 2f);
+        windows.addView(bubble, p);
+        main.postDelayed(hush, BUBBLE_MS + 40L * text.length());
+    }
+
+    private final Runnable hush = () -> {
+        if (bubble != null) windows.removeView(bubble);
+        bubble = null;
+    };
 
     // ---- Her window ----
 
@@ -410,6 +452,7 @@ public class PerchService extends Service {
     private void show() {
         if (bird == null) return;
         bird.setVisibility(nestOpen ? View.GONE : View.VISIBLE);
+        if (nestOpen) hush.run();
         bird.setAlpha(seeing ? 1f : 0.45f);
     }
 
@@ -417,6 +460,7 @@ public class PerchService extends Service {
     private final class Handling implements View.OnTouchListener {
         private final int slop = ViewConfiguration.get(PerchService.this).getScaledTouchSlop();
         private float downX, downY, fromX, fromY;
+        private boolean strayed;
 
         @Override
         public boolean onTouch(View v, MotionEvent e) {
@@ -426,6 +470,7 @@ public class PerchService extends Service {
                     downY = e.getRawY();
                     fromX = x;
                     fromY = y;
+                    strayed = false;
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!dragging) {
@@ -435,6 +480,7 @@ public class PerchService extends Service {
                     }
                     x = fromX + e.getRawX() - downX;
                     y = fromY + e.getRawY() - downY;
+                    strayed |= Math.hypot(x - fromX, y - fromY) > 24 * dp || e.getEventTime() - e.getDownTime() > 350;
                     place();
                     boolean over = overHomeSpot();
                     homeSpot.setAlpha(over ? 1f : 0.7f);
@@ -442,6 +488,9 @@ public class PerchService extends Service {
                     break;
                 case MotionEvent.ACTION_UP:
                     if (!dragging) {
+                        tapped();
+                    } else if (!strayed) {
+                        endDrag(); // a quick tap with a thumb slides a little
                         tapped();
                     } else if (overHomeSpot()) {
                         endDrag();
@@ -500,19 +549,61 @@ public class PerchService extends Service {
         } else if (!seeing) {
             startActivity(new Intent(this, PerchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } else if (!ready) {
-            shake(); // still rubbing her eyes
+            shake();
+            say("She’s still waking up (" + waking + "). Give her a moment.");
+        } else if (!sharedInView) {
+            say("She can only see the app you shared with her. Pick the entire screen to take her everywhere.");
+            startActivity(new Intent(this, PerchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } else if (looking) {
-            askNext = true;
+            askNext = !lookedAsked;
+            ponder(true);
         } else if (!flying) {
+            retries = 0;
             look(true);
         }
     }
 
+    /** Head to one side, then the other, for as long as she is thinking about what you asked. */
+    private void ponder(boolean on) {
+        if (!on) {
+            if (pondering == null) return;
+            pondering.cancel();
+            pondering = null;
+            bird.tilt = 0;
+            bird.invalidate();
+            return;
+        }
+        if (pondering != null) return;
+        pondering = ValueAnimator.ofFloat(0, 1);
+        pondering.setDuration(1100);
+        pondering.setRepeatCount(ValueAnimator.INFINITE);
+        pondering.addUpdateListener(v -> {
+            if (flight != null || flying) return;
+            bird.tilt = 7 * (float) Math.sin(2 * Math.PI * (float) v.getAnimatedValue());
+            bird.invalidate();
+        });
+        pondering.start();
+    }
+
     // ---- Looking ----
+
+    private final Runnable lost = () -> {
+        if (!looking) return;
+        Log.w("Magpie", "She never came back from looking");
+        looking = false;
+        ready = false;
+        waking = "again";
+        ponder(false);
+        shake();
+        if (lookedAsked) say("She lost her train of thought. Give her a moment, then tap again.");
+        mind.reload();
+    };
 
     private void look(boolean asked) {
         if (looking || !ready || !seeing) return;
         looking = true;
+        main.removeCallbacks(lost);
+        main.postDelayed(lost, LOST_MS);
         lookedAsked = asked;
         askNext = false;
         if (!asked) {
@@ -524,10 +615,14 @@ public class PerchService extends Service {
         }
         // The thing you mean may be right behind her, so she ducks out of the picture
         birdBox = "null";
+        hush.run();
         bird.setVisibility(View.INVISIBLE);
         capture.postDelayed(() -> {
             takeFrame();
-            main.post(this::show);
+            main.post(() -> {
+                show();
+                if (looking) ponder(true);
+            });
         }, BLINK_MS);
     }
 
@@ -536,7 +631,7 @@ public class PerchService extends Service {
         lookBegan = SystemClock.uptimeMillis();
         Image img = held;
         if (img == null) {
-            main.post(() -> saw(null));
+            main.post(this::nothingToSee);
             return;
         }
         lookedThumb = thumb(img);
@@ -554,16 +649,47 @@ public class PerchService extends Service {
         main.post(() -> think("look(" + lookedAsked + ")"));
     }
 
-    /** What she made of it: { thing: box, sticker: data URL, calm }, or null. */
-    private void saw(JSONObject found) {
+    /** Android has not handed over any picture of the screen. Hand it a fresh surface, and look again. */
+    private void nothingToSee() {
         looking = false;
+        if (!seeing || display == null) return;
+        Log.w("Magpie", "No picture of the screen, try " + retries);
+        if (!lookedAsked) return;
+        if (retries++ < 2) {
+            resizeEyes(screenW, screenH);
+            main.postDelayed(() -> look(true), 500);
+            return;
+        }
+        ponder(false);
+        shake();
+        say("Android isn’t showing her the screen. Call her home and send her out again.");
+    }
+
+    private String excuse(JSONObject found) {
+        switch (found.optString("nothing")) {
+            case "blank": return "All she can see is a blank screen. Some apps hide themselves from her.";
+            case "muddled": return "She got muddled: " + found.optString("why");
+            default: return "She can’t find anything here to carry off.";
+        }
+    }
+
+    /** What she made of it: { thing: box, sticker: data URL, calm }, null, or { nothing: why } if you asked. */
+    private void saw(JSONObject found) {
+        if (!looking) return; // she had been given up on
+        looking = false;
+        main.removeCallbacks(lost);
+        ponder(false);
         lookEnded = SystemClock.uptimeMillis();
         lookTook = lookEnded - lookBegan;
-        Log.i("Magpie", "Looked for " + lookTook + " ms" + (found == null ? "" : ", took something"));
+        Log.i("Magpie", "Looked for " + lookTook + " ms" + (found == null ? "" : found.has("nothing") ? ", nothing: " + found.optString("nothing") : ", took something"));
         if (nestOpen || dragging || leaving || !seeing) return;
         if (found == null) {
             if (askNext) look(true);
-            else if (lookedAsked) shake();
+            return;
+        }
+        if (found.has("nothing")) {
+            shake();
+            say(excuse(found));
             return;
         }
         try {
@@ -637,6 +763,9 @@ public class PerchService extends Service {
         }
 
         @JavascriptInterface
+        public void waking(String stage) { waking = stage; }
+
+        @JavascriptInterface
         public void ready() {
             main.post(() -> {
                 ready = true;
@@ -673,6 +802,9 @@ public class PerchService extends Service {
 
             @Override
             public void onCapturedContentResize(int w, int h) { resizeEyes(w, h); }
+
+            @Override
+            public void onCapturedContentVisibilityChanged(boolean visible) { sharedInView = visible; }
         }, main);
         measureScreen();
         reader = newReader(screenW, screenH);
@@ -680,6 +812,7 @@ public class PerchService extends Service {
                 getResources().getDisplayMetrics().densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.getSurface(), null, null);
         seeing = true;
+        sharedInView = true;
         lookEnded = 0;
         show();
         refreshNote();
@@ -776,7 +909,7 @@ public class PerchService extends Service {
         long since = SystemClock.uptimeMillis() - lookEnded;
         // A slow phone gets longer rests, so the app you are using stays smooth
         boolean rested = since > Math.max(moving ? MOVING_LOOK_MS : 0, 2 * lookTook);
-        if (looking || flying || carrying || dragging || !rested) {
+        if (looking || flying || carrying || dragging || !rested || !sharedInView || bubble != null) {
             queueGlance();
             return;
         }

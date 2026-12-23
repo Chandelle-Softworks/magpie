@@ -220,10 +220,24 @@
     return { thing: pick.thing, sticker: holding.stickerDataUrl, calm: Boolean(await store.getSetting('reduceMotion', false)) };
   }
 
+  // Nothing but one colour from top to bottom: that is not a screen, that is no picture at all
+  function blank() {
+    const { data } = screenEyes().whole(48);
+    for (let i = 4; i < data.length; i++) if (Math.abs(data[i] - data[i % 4]) > 2) return false;
+    return true;
+  }
+
   global.MagpiePerch = {
+    // { thing, sticker, calm }, or null. When you asked and she comes back empty: { nothing: why }
     async look(asked) {
       let found = null;
-      try { found = await look(asked); } catch (err) { console.error('look', err && err.stack); }
+      try {
+        found = await look(asked);
+        if (!found && asked) found = { nothing: blank() ? 'blank' : 'plain' };
+      } catch (err) {
+        console.error('look', err && err.stack);
+        if (asked) found = { nothing: 'muddled', why: String((err && err.message) || err).slice(0, 160) };
+      }
       android.saw(JSON.stringify(found));
     },
 
@@ -283,11 +297,14 @@
 
   async function openEyes() {
     const ort = global.ort;
+    android.waking('reading');
     const glue = await read('brain/ort-wasm-simd-threaded.mjs', 'blob');
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.wasmPaths = { mjs: URL.createObjectURL(new Blob([glue], { type: 'text/javascript' })) };
     ort.env.wasm.wasmBinary = await read('brain/ort-wasm-simd-threaded.wasm', 'arraybuffer');
-    const session = await ort.InferenceSession.create(new Uint8Array(await read('brain/eye.onnx', 'arraybuffer')), { executionProviders: ['wasm'] });
+    const model = new Uint8Array(await read('brain/eye.onnx', 'arraybuffer'));
+    android.waking('loading');
+    const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
     // One picture at a time
     let last = Promise.resolve();
     brain.use((pixels) => {
@@ -341,6 +358,7 @@
   }
 
   openEyes().then(async () => {
+    android.waking('remembering');
     await tasteNow();
     android.ready();
     await catchUp();
