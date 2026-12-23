@@ -43,10 +43,12 @@ test('only a trinket already here keeps its mark when a backup comes in', async 
   await S.saveFind(trinket({ id: 'here' }));
   await S.saveFind(trinket({ id: 'cut-again', hoard: undefined }));
   await S.saveFind(trinket({ id: 'cut-elsewhere' }));
-  await S.importAll({ format: 'magpie-nest-bundle', nests: [], finds: [trinket({ id: 'here' }), trinket({ id: 'cut-again' }), trinket({ id: 'cut-elsewhere', hoard: undefined }), trinket({ id: 'new' })] });
+  await S.saveFind(trinket({ id: 'mine-since', level: 'mine' }));
+  await S.saveFind(trinket({ id: 'noted-since', note: 'from Gran' }));
+  await S.importAll({ format: 'magpie-nest-bundle', nests: [], finds: [trinket({ id: 'here' }), trinket({ id: 'cut-again' }), trinket({ id: 'cut-elsewhere', hoard: undefined }), trinket({ id: 'new' }), trinket({ id: 'mine-since' }), trinket({ id: 'noted-since' })] });
   const kept = (await S.getAllFinds()).filter(H.mayThrow).map((f) => f.id);
   assert.deepEqual([...kept], ['here']);
-  assert.equal((await S.getAllFinds()).length, 4);
+  assert.equal((await S.getAllFinds()).length, 6);
 });
 
 test('every trinket has its own id and name', () => {

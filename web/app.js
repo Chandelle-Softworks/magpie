@@ -1507,6 +1507,8 @@
     state.sourceCanvas = state.sourceImageData = null;
     $('source-canvas').width = $('source-canvas').width;
     $('stage-hint').classList.add('hidden');
+    clearLivePreview();
+    updateTargetHud('idle', false);
 
     if (recutFind && recutFind.originalDataUrl) {
       loadDataUrlIntoStudio(recutFind.originalDataUrl, true, recutFind.cutDataUrl);
