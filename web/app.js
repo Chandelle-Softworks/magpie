@@ -154,6 +154,51 @@
     await carryToNest(find, () => showToast('She’s hungry. She wants this back.'), outside());
   }
 
+  // ---- The Magpie Trinket Hoard ----
+  function openHoard() {
+    const list = $('hoard-list');
+    if (!list.childElementCount) {
+      for (const trinket of MagpieHoard.TRINKETS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hoard-trinket';
+        btn.append(MagpieHoard.draw(trinket), trinket.name);
+        btn.addEventListener('click', () => {
+          $('hoard-modal').classList.add('hidden');
+          stashFind(MagpieHoard.make(trinket.id), null, middleOf($('btn-hoard')));
+        });
+        list.appendChild(btn);
+      }
+    }
+    $('hoard-modal').classList.remove('hidden');
+  }
+
+  // How likely she is to throw a trinket out each time she thinks about it (FETCH_EVERY_MS)
+  const THROW_CHANCE = 0.2;
+
+  // Now and then she goes off a trinket and throws it out. Only ever something out of the hoard: see hoard.js.
+  async function throwTrinketOut() {
+    const busy = () => document.hidden || state.flight || state.carryingId || state.held || state.picked || state.building || state.isGridView || state.isRummaging
+      || Boolean(document.querySelector('.modal:not(.hidden)')) || !$('toast').classList.contains('hidden') || !$('bird-overlay').classList.contains('hidden');
+    if (busy() || Math.random() > THROW_CHANCE) return;
+    const shown = MagpieHoard.throwable(state.finds).map((find) => [find, findElement(find.id)]).filter(([, el]) => el);
+    if (!shown.length) return;
+    const [find, el] = shown[Math.floor(Math.random() * shown.length)];
+    if (!state.reduceMotion) {
+      await new Promise((there) => {
+        takeHold(el, () => find, undefined, there, true);
+        setTimeout(there, 1400);
+      });
+      // The user may be doing something by now, and that comes first
+      if (busy() || !isHolding(el) || !el.isConnected || !state.finds.includes(find) || !MagpieHoard.mayThrow(find)) {
+        if (isHolding(el) && !state.held && !state.picked) wings.home(0);
+        return;
+      }
+      throwOff(el, find, (find.x ?? 0.5) < 0.5 ? -0.9 : 0.9, -0.9);
+    }
+    await tossOut(find, `She’s gone off the ${MagpieHoard.named(find.hoard).name}.`, false, true);
+  }
+
   // What she brought in while she was out over other apps
   async function welcomeHaul() {
     const brought = await MagpieStore.getSetting('perchHaul', 0);
@@ -192,7 +237,7 @@
     const find = state.finds.find((f) => f.id === id) || await MagpieStore.getFind(id);
     if (!find) return;
     if (!state.finds.includes(find)) state.finds.push(find);
-    openStudio('bench', find.kind, find);
+    openStudio('photo', find.kind, find);
   };
 
   function formatRelativeSync(ts) {
@@ -1458,16 +1503,16 @@
     $('studio-refine').classList.add('hidden');
     updateReticlePosition(false);
 
+    // Nothing to look at yet
+    state.sourceCanvas = state.sourceImageData = null;
+    $('source-canvas').width = $('source-canvas').width;
+    $('stage-hint').classList.add('hidden');
+
     if (recutFind && recutFind.originalDataUrl) {
       loadDataUrlIntoStudio(recutFind.originalDataUrl, true, recutFind.cutDataUrl);
       return;
     }
-    if (initialSource === 'bench') {
-      stopCamera();
-      loadBenchScene('brass-key');
-    } else {
-      startCameraOrFallback();
-    }
+    if (initialSource === 'camera') startCamera(); else stopCamera();
   }
 
   function closeStudio() {
@@ -1486,7 +1531,7 @@
     refreshLivePreview();
   }
 
-  async function startCameraOrFallback() {
+  async function startCamera() {
     stopCamera();
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       try {
@@ -1505,7 +1550,8 @@
         return;
       } catch (_) {}
     }
-    loadBenchScene('brass-key');
+    // A photo may have been picked while the camera was being asked for
+    if (!state.sourceCanvas) $('stage-hint').classList.remove('hidden');
   }
 
   function stopCamera() {
@@ -1519,20 +1565,10 @@
     $('source-canvas').classList.remove('hidden');
   }
 
-  function loadBenchScene(sceneId) {
-    stopCamera();
-    state.hasUserTap = false;
-    state.targetLoop = null;
-    document.querySelectorAll('.bench-chip').forEach((c) => c.classList.toggle('active', c.dataset.scene === sceneId));
-    setStudioSourceCanvas(MagpieCutter.createShinyTestScene(sceneId));
-    if (sceneId === 'bodoni-type') { setStudioMode('font'); $('input-font-name').value = 'Bodoni'; }
-    else if (sceneId === 'wax-seal') setStudioMode('stamp');
-    else if (state.studioMode === 'font') setStudioMode('object');
-  }
-
   function setStudioSourceCanvas(canvas) {
     const fitted = MagpieCutter.fitCanvas(canvas, 520);
     if (!fitted) return;
+    $('stage-hint').classList.add('hidden');
     state.sourceCanvas = fitted.canvas;
     state.sourceImageData = fitted.ctx.getImageData(0, 0, fitted.w, fitted.h);
     // A lock found in the previous picture means nothing in this one
@@ -1775,7 +1811,7 @@
   }
 
   // recutId = the find this is a new cut of, which keeps its place, title and note
-  async function stashFind(payload, recutId = null) {
+  async function stashFind(payload, recutId = null, from = undefined) {
     if (recutId) {
       const existing = state.finds.find((f) => f.id === recutId);
       if (existing) {
@@ -1783,6 +1819,7 @@
         Object.assign(existing, payload, { title: title || payload.title, note: note || payload.note, updatedAt: Date.now() });
         delete existing.look;
         delete existing.cutDataUrl;
+        delete existing.hoard; // it may be cut from another photo by now, so it is no longer hers to throw out
         await MagpieStore.saveFind(existing);
         queueCloudBackup();
         await carryToNest(existing, () => showToast('Stashed.'));
@@ -1813,23 +1850,25 @@
       createdAt: now,
       updatedAt: now
     };
+    if (payload.hoard) find.hoard = payload.hoard;
     state.finds.push(find);
     await MagpieStore.saveFind(find);
     queueCloudBackup();
     state.layerIndex = 0;
-    await carryToNest(find, () => showToast('Stashed.', { type: 'stash', findId: find.id }));
+    await carryToNest(find, () => showToast('Stashed.', { type: 'stash', findId: find.id }), from);
   }
 
   // Takes a find out at once. Undo covers everything tossed while it is on screen, not just the last.
   // Flung finds she can still fetch back when hungry; thrown out from its sheet, a find is gone for good.
-  async function tossOut(find, line, flung = false) {
+  // hers: her own idea, so there is no lesson in it for her
+  async function tossOut(find, line, flung = false, hers = false) {
     const earlier = tossUndoShowing() ? state.lastUndoAction.finds : [];
     const finds = [...earlier, { ...find }];
     state.finds = state.finds.filter((f) => f.id !== find.id);
     render();
     showToast(finds.length > 1 ? `${finds.length} tossed out.` : line, { type: 'discard', finds });
     const removal = (async () => {
-      const heard = await teachMagpie(find, 'flung');
+      const heard = hers || await teachMagpie(find, 'flung');
       if (flung) await MagpieStore.addFlung(find);
       await MagpieStore.deleteFind(find.id);
       return heard;
@@ -2077,22 +2116,22 @@
     $('btn-layer-down').addEventListener('click', () => { state.layerIndex++; render(); });
 
     $('btn-empty-steal').addEventListener('click', () => openStudio('camera', 'object'));
-    $('btn-empty-seed').addEventListener('click', () => openStudio('bench', 'object'));
+    $('btn-empty-hoard').addEventListener('click', openHoard);
     $('btn-open-camera').addEventListener('click', () => openStudio('camera', 'object'));
-    $('btn-test-bench').addEventListener('click', () => openStudio('bench', 'object'));
+    $('btn-hoard').addEventListener('click', openHoard);
+    $('btn-hoard-close').addEventListener('click', () => $('hoard-modal').classList.add('hidden'));
     $('btn-upload-photo').addEventListener('click', () => $('file-input').click());
     $('btn-studio-gallery').addEventListener('click', () => $('file-input').click());
 
     $('file-input').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0]; if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => { if ($('studio-modal').classList.contains('hidden')) openStudio('bench', 'object'); loadDataUrlIntoStudio(reader.result, false); };
+      reader.onload = () => { if ($('studio-modal').classList.contains('hidden')) openStudio('photo', 'object'); loadDataUrlIntoStudio(reader.result, false); };
       reader.readAsDataURL(file); e.target.value = '';
     });
 
     $('btn-studio-close').addEventListener('click', closeStudio);
     document.querySelectorAll('.mode-tab').forEach((tab) => tab.addEventListener('click', () => setStudioMode(tab.dataset.mode)));
-    document.querySelectorAll('.bench-chip').forEach((chip) => chip.addEventListener('click', () => loadBenchScene(chip.dataset.scene)));
 
     // Pointing at the target: a tap picks the object under the finger, a ring drawn round
     // something picks the object inside the ring. Any other slide counts as a tap in its middle.
@@ -2358,7 +2397,7 @@
       find.note = e.target.value.trim(); if (find.kind === 'font') find.fontName = find.note;
       await MagpieStore.saveFind(find); queueCloudBackup(); render();
     });
-    $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('bench', find.kind, find); });
+    $('btn-insp-recut').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); closeInspector(); if (find) openStudio('photo', find.kind, find); });
     $('btn-insp-share').addEventListener('click', () => { const find = state.finds.find((f) => f.id === state.inspectingFindId); if (find) shareSingleFind(find); });
     $('btn-insp-delete').addEventListener('click', () => {
       const find = state.finds.find((f) => f.id === state.inspectingFindId);
@@ -2457,7 +2496,7 @@
       checkHunger();
       refreshPerchUI();
     });
-    setInterval(async () => { if (!document.hidden) { await checkHunger(); await fetchFlungBack(); } }, FETCH_EVERY_MS);
+    setInterval(async () => { if (!document.hidden) { await checkHunger(); await fetchFlungBack(); await throwTrinketOut(); } }, FETCH_EVERY_MS);
     $('btn-settings-close').addEventListener('click', () => $('settings-modal').classList.add('hidden'));
     $('toggle-sounds').addEventListener('change', async (e) => {
       MagpieSounds.setOn(e.target.checked);
@@ -2570,14 +2609,14 @@
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (!file || !file.type.startsWith('image/')) return;
       const reader = new FileReader();
-      reader.onload = () => { openStudio('bench', 'object'); loadDataUrlIntoStudio(reader.result, true); };
+      reader.onload = () => { openStudio('photo', 'object'); loadDataUrlIntoStudio(reader.result, true); };
       reader.readAsDataURL(file);
     });
   }
 
   window.MagpieReceiveSharedImage = function (dataUrl) {
     if (!dataUrl) return;
-    openStudio('bench', 'object');
+    openStudio('photo', 'object');
     loadDataUrlIntoStudio(dataUrl, true);
   };
 
