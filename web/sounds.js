@@ -32,8 +32,17 @@
   };
   const CALL_GAIN = 0.55;
 
+  // Heard now and then, not all the time. Once she has been heard, that kind of sound rests for a while (ms);
+  // `lasts` lets what belongs together through: a take-off and the wingbeats that carry her away.
+  const REST = {
+    call: { rest: 60000, lasts: 0 },   // over other apps too: CALL_REST_MS in Voice.java
+    wings: { rest: 20000, lasts: 700 },
+    twigs: { rest: 15000, lasts: 1500 }
+  };
+  const kindOf = (name) => (name === 'call' ? 'call' : HEARD[name].from === TWIGS || HEARD[name].from === RUSTLES ? 'twigs' : 'wings');
+
   let on = true, ctx = null, last = '';
-  const loaded = new Map(), heardAt = {};
+  const loaded = new Map(), heardAt = {}, began = {};
 
   // A phone on silent or vibrate keeps her quiet too. Only the Android app can tell.
   const hushed = () => {
@@ -91,16 +100,32 @@
 
   const nearest = (ms) => CALLS.reduce((best, c) => (Math.abs(c.ms - ms) < Math.abs(best.ms - ms) ? c : best));
 
+  // How loud that kind of sound may be now, 0 to 1: full when it has rested, fading while it lasts, then nothing
+  function room(kind, now) {
+    const { rest, lasts } = REST[kind], since = now - (began[kind] ?? -Infinity);
+    return since >= rest ? 1 : since < lasts ? 1 - since / lasts : 0;
+  }
+  const started = (kind, now) => { if (now - (began[kind] ?? -Infinity) >= REST[kind].rest) began[kind] = now; };
+
+  // Whether a call would be let through now. When not, her bill had better stay shut too.
+  const callDue = () => room('call', performance.now()) > 0;
+
   // detail.strength, 0 to 1, makes a movement softer
   function hear(name, detail) {
-    const d = detail || {};
-    if (name === 'call') return play((d.ms ? nearest(d.ms) : nearest(pickCall().duration)).name, CALL_GAIN);
+    const d = detail || {}, now = performance.now();
+    if (name === 'call') {
+      const called = callDue() && play((d.ms ? nearest(d.ms) : nearest(pickCall().duration)).name, CALL_GAIN);
+      if (called) started('call', now);
+      return called;
+    }
     const what = HEARD[name];
     if (!what) return false;
-    const now = performance.now();
+    const kind = kindOf(name), share = room(kind, now);
+    // Only a take-off lets the wings be heard, so they never start up in the middle of a flight
+    if (!share || (name === 'beat' && share === 1 && began.wings !== now)) return false;
     if (now - (heardAt[name] ?? -Infinity) < what.gap) return false;
-    const played = play(choose(what.from), what.gain * (d.strength === undefined ? 1 : Math.max(0, Math.min(1, d.strength))));
-    if (played) heardAt[name] = now;
+    const played = play(choose(what.from), what.gain * share * (d.strength === undefined ? 1 : Math.max(0, Math.min(1, d.strength))));
+    if (played) { heardAt[name] = now; started(kind, now); }
     return played;
   }
 
@@ -123,5 +148,5 @@
 
   if (global.addEventListener) global.addEventListener('magpie', (e) => { if (e.detail) hear(e.detail.name, e.detail); });
 
-  global.MagpieSounds = { hear, pickCall, setOn, isOn: () => on, CALLS, FILES };
+  global.MagpieSounds = { hear, pickCall, callDue, setOn, isOn: () => on, CALLS, FILES };
 })(typeof window !== 'undefined' ? window : globalThis);

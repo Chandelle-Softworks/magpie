@@ -38,7 +38,11 @@
     const bird = global.Magpie3D && global.Magpie3D.create({ layer, size: SIZE, still, onEvent, frame: onFrame });
     if (!bird) return null;
     // Her bill keeps time with the recording that plays
-    const speak = (ms) => { bird.call(global.MagpieSounds ? global.MagpieSounds.pickCall() : ms); };
+    const speak = (ms) => {
+      const sounds = global.MagpieSounds;
+      // She calls now and then. In between her bill stays shut, rather than open without a sound.
+      if (!sounds) bird.call(ms); else if (sounds.callDue()) bird.call(sounds.pickCall());
+    };
     // task: what she is busy with, null when she is home or on her way. at: the place she is or is heading for
     // perch: the very point she stands on. It is a plain object, not a function, so that she can rest between
     // movements; it is changed when the page moves under her.

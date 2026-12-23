@@ -45,6 +45,7 @@ test('every recording is there, cached for offline use, and as long as the code 
     for (const [from, to] of notes) { assert.ok(from >= end && to > from && to <= ms, name); end = to; }
   }
   const java = readFileSync(new URL('../android/src/com/chandellesoftworks/magpie/Voice.java', import.meta.url), 'utf8');
+  assert.match(java, /CALL_REST_MS = 60000;/);
   assert.ok(java.includes(`CALL_MS = {${sounds.CALLS.map((c) => c.ms).join(', ')}}`));
 });
 
@@ -56,8 +57,9 @@ test('a wingbeat is over before the one after next', async () => {
 });
 
 test('a call plays the recording her bill is moving to', async () => {
-  const { sounds, played } = await page();
+  const { sounds, played, wait } = await page();
   for (const { name, ms } of sounds.CALLS) {
+    wait(60000);
     sounds.hear('call', { ms });
     assert.match(String(played.pop()[0]), new RegExp(name));
   }
@@ -82,16 +84,33 @@ test('out of sight she lets go of the speaker, and has it back when she returns'
   assert.equal(played.length, 1);
 });
 
-test('soft movements are softer, repeats are thinned out, and the rest is silent', async () => {
+test('a take-off is heard with its first wingbeats, dying away, and then her wings are quiet for a while', async () => {
   const { sounds, played, wait } = await page();
-  sounds.hear('beat', { strength: 0.5 });
-  sounds.hear('beat');
-  assert.equal(played.length, 1);
-  wait(200);
-  sounds.hear('beat');
-  assert.equal(played.length, 2);
-  assert.ok(played[0][1] < played[1][1]);
+  assert.equal(sounds.hear('beat'), false);
+  assert.equal(sounds.hear('takeoff'), true);
+  for (let t = 0; t < 5000; t += 117) { wait(117); sounds.hear('beat'); }
+  assert.ok(played.length >= 4 && played.length <= 7, String(played.length));
+  for (let i = 2; i < played.length; i++) assert.ok(played[i][1] < played[i - 1][1]);
+  assert.equal(sounds.hear('takeoff'), false);
+  assert.equal(sounds.hear('land'), true);
+  wait(20000);
+  assert.equal(sounds.hear('beat'), false);
+  assert.equal(sounds.hear('takeoff'), true);
   assert.equal(sounds.hear('preen'), false);
+});
+
+test('she calls at most once a minute, and a call nobody heard does not count', async () => {
+  let quiet = true;
+  const { sounds, wait } = await page({ phoneIsQuiet: () => quiet });
+  assert.equal(sounds.hear('call', { ms: 560 }), false);
+  assert.equal(sounds.callDue(), true);
+  quiet = false;
+  assert.equal(sounds.hear('call', { ms: 560 }), true);
+  wait(59000);
+  assert.equal(sounds.callDue(), false);
+  assert.equal(sounds.hear('call', { ms: 560 }), false);
+  wait(1000);
+  assert.equal(sounds.hear('call', { ms: 560 }), true);
 });
 
 test('switched off, or with the phone on silent, she makes no sound', async () => {
