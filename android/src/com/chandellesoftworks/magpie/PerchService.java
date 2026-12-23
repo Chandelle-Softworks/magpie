@@ -3,6 +3,7 @@ package com.chandellesoftworks.magpie;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -27,6 +28,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -593,7 +595,7 @@ public class PerchService extends Service implements BirdView.Listener {
             main.removeCallbacks(astray);
             main.postDelayed(astray, ASTRAY_MS);
         }
-        fade(seeing ? 1 : DOZING);
+        fade(seeing || leaving ? 1 : DOZING);
     }
 
     private void fade(float alpha) {
@@ -689,23 +691,30 @@ public class PerchService extends Service implements BirdView.Listener {
     }
 
     private void tapped() {
+        if (leaving) return;
         if (carrying) {
             if (choices != null) drop(); // tapped twice: she drops it, whatever else was on offer
             else if (flying) askAtHome = true;
             else offerChoices();
         } else if (!seeing) {
-            startActivity(new Intent(this, PerchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            askToSee();
         } else if (!ready) {
             say("She’s still waking up (" + waking + "). Give her a moment.");
         } else if (!sharedInView) {
             say("She can only see the app you shared with her. Pick the entire screen to take her everywhere.");
-            startActivity(new Intent(this, PerchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            askToSee();
         } else if (!flying && !(looking && lookedAsked)) {
             retries = 0;
             looking = false; // whatever she was looking at for herself can wait
             swapping = false;
             look(true);
         }
+    }
+
+    /** Android's question, from the start: one you walked away from earlier would only close itself. */
+    private void askToSee() {
+        startActivity(new Intent(this, PerchActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
     }
 
     /** Her eyes go from one spot on the screen to the next for as long as she is thinking about what you asked. */
@@ -742,7 +751,7 @@ public class PerchService extends Service implements BirdView.Listener {
         capture.postDelayed(() -> {
             takeFrame();
             main.post(() -> {
-                fade(seeing ? 1 : DOZING);
+                fade(seeing || leaving ? 1 : DOZING);
                 if (looking) startAiming();
             });
         }, BLINK_MS);
@@ -1025,11 +1034,7 @@ public class PerchService extends Service implements BirdView.Listener {
         projection = granted;
         projection.registerCallback(new MediaProjection.Callback() {
             @Override
-            public void onStop() {
-                if (projection != granted) return; // already replaced by a newer one
-                projection = null;
-                doze();
-            }
+            public void onStop() { blinded(granted); }
 
             @Override
             public void onCapturedContentResize(int w, int h) { resizeEyes(w, h); }
@@ -1045,6 +1050,9 @@ public class PerchService extends Service implements BirdView.Listener {
                 eyes.surface(), new VirtualDisplay.Callback() {
                     @Override
                     public void onPaused() { pauses++; }
+
+                    @Override
+                    public void onStopped() { blinded(granted); } // in case a phone only says it here
                 }, main);
         darkTries = 0;
         main.removeCallbacks(dark);
@@ -1120,6 +1128,22 @@ public class PerchService extends Service implements BirdView.Listener {
     }
 
     /** Android has stopped showing us the screen (the phone was locked, say). She waits to be woken. */
+    /**
+     * She no longer gets to see the screen. Android also takes it away when the phone is locked, and then she
+     * waits for you. Otherwise it was stopped, and that means she is to go.
+     */
+    private void blinded(MediaProjection was) {
+        if (projection != was) return; // already replaced by a newer one
+        projection = null;
+        if (getSystemService(KeyguardManager.class).isKeyguardLocked()
+                || !getSystemService(PowerManager.class).isInteractive()) {
+            doze();
+        } else {
+            closeEyes();
+            goHome();
+        }
+    }
+
     private void doze() {
         if (carrying) keep();
         stopAiming();
