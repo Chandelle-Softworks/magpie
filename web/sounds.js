@@ -12,17 +12,19 @@
     { name: 'call-3', ms: 860, notes: [[0, 70], [70, 140], [140, 215], [215, 280], [280, 360], [360, 450], [450, 545]] },
     { name: 'call-4', ms: 660, notes: [[30, 115], [115, 205], [205, 295], [305, 405], [430, 525]] }
   ];
+  // She beats her wings about every 117 ms, so each of these is one short stroke, loud from the start
   const BEATS = ['beat-1', 'beat-2', 'beat-3'];
+  const TAKEOFFS = ['takeoff-1'];
   const RUSTLES = ['rustle-1', 'rustle-2', 'rustle-3'];
   const TWIGS = ['twig-1', 'twig-2'];
-  const FILES = [...CALLS.map((c) => c.name), ...BEATS, ...RUSTLES, ...TWIGS];
+  const FILES = [...CALLS.map((c) => c.name), ...TAKEOFFS, ...BEATS, ...RUSTLES, ...TWIGS];
 
   // What she does, and what of it can be heard: which recordings, how loud, and how soon again (ms).
   // Anything not listed is silent.
   const HEARD = {
-    takeoff: { from: BEATS, gain: 0.5, gap: 120 },
+    takeoff: { from: TAKEOFFS, gain: 0.5, gap: 120 },
     beat: { from: BEATS, gain: 0.22, gap: 90 },
-    rouse: { from: BEATS, gain: 0.16, gap: 400 },
+    rouse: { from: TAKEOFFS, gain: 0.16, gap: 400 },
     land: { from: RUSTLES, gain: 0.3, gap: 200 },
     rummage: { from: RUSTLES, gain: 0.35, gap: 350 },
     letgo: { from: TWIGS, gain: 0.25, gap: 150 },

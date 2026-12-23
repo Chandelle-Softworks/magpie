@@ -20,6 +20,7 @@ const ASSETS = [
   './sounds/call-2.wav',
   './sounds/call-3.wav',
   './sounds/call-4.wav',
+  './sounds/takeoff-1.wav',
   './sounds/beat-1.wav',
   './sounds/beat-2.wav',
   './sounds/beat-3.wav',
