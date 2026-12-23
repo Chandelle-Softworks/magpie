@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Magpie, over other apps</title>
+  <style>
+    html, body { margin: 0; background: transparent; overflow: hidden; }
+    /* The whole screen, laid out behind a small window that follows her */
+    #screen { position: absolute; left: 0; top: 0; will-change: transform; }
+  </style>
+</head>
+<body>
+  <!-- The bird you see over other apps. PerchService.java shows this page in a see-through window and
+       moves the window along with her. What she wants is decided elsewhere, in perch.html. -->
+  <div id="screen"></div>
+  <script src="bird/three.min.js"></script>
+  <script src="bird/model.js"></script>
+  <script src="bird/magpie3d.js"></script>
+  <script src="sounds.js"></script>
+  <script src="perch-bird.js"></script>
+</body>
+</html>

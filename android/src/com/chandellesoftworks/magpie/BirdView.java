@@ -1,101 +1,192 @@
 package com.chandellesoftworks.magpie;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
+import android.graphics.Color;
 import android.util.Base64;
 import android.util.Log;
-import android.view.View;
+import android.view.MotionEvent;
+import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import java.util.Locale;
 
 /**
- * The magpie as drawn over other apps, with what she is flying home with. The artwork is the nest's
- * own, and faces left. Her middle sits at (originX, originY) in the view.
+ * The magpie as seen over other apps: the 3D bird of web/bird, in a see-through page (web/perch-bird.js).
+ * She works out her own flights there. Here is a cut-out of the screen that travels with her, no larger
+ * than she needs. Everything the page says arrives on the main thread,
+ * except moved(), which only leaves a note.
  */
-final class BirdView extends View {
-    private static final float PERCHED_WIDTH = 66, SWOOP_WIDTH = 112;
-    static final float LOOT = 54;
+@SuppressLint("ViewConstructor")
+final class BirdView extends FrameLayout {
+    interface Listener {
+        /** The page is loaded, or loaded anew: tell it where she lives. */
+        void birdReady();
+        /** Her window should be somewhere else, or another size. */
+        void birdMoved();
+        /** She has it in her bill. */
+        void birdGrabbed();
+        void birdAte();
+        /** An errand is over. ok is false when she had to give up on it. */
+        void birdDone(String errand, boolean ok);
+        /** She let go of it here: its middle in pixels, its longest side in dp, and how it hung. */
+        void birdLetGo(float x, float y, float size, float degrees);
+        /** The branch she perches on, growing in from the left: its size, and where on it she stands, in dp. */
+        void birdWood(Bitmap picture, float w, float h, float standX, float standY);
+        void birdFailed(String why);
+    }
+
+    /** The sides of the page in dp, as in web/perch-bird.js. The window shows a part of it. */
+    private static final float VIEW = 320;
 
     private final float dp;
-    private final Bitmap perched, swoop;
-    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-    private final RectF box = new RectF();
+    private final Listener listener;
+    private WebView page;
+    boolean ready;
 
-    boolean flying;
-    boolean facingRight;
-    float tilt;
-    /** Drawn in her beak while she flies. Perched, it hangs in a window of its own. */
-    Bitmap loot;
-    /** Longest side of the loot in dp. */
-    float lootSize = LOOT;
+    // Where the page looks and how much of it to show, in dp. Android moves a window a moment before it shows
+    // what is new in it, so her place in the window hardly ever changes: she would jump.
+    private volatile float viewX, viewY;
+    private volatile boolean told;
+    private float viewW = 1, viewH = 1, spotX, spotY;
 
-    BirdView(Context c) {
+    BirdView(Context c, Listener listener) {
         super(c);
+        this.listener = listener;
         dp = c.getResources().getDisplayMetrics().density;
-        perched = art(c.getAssets(), "magpie-perched");
-        swoop = art(c.getAssets(), "magpie-swoop");
+        load();
     }
 
-    /** The drawings are one WebP picture wrapped in an SVG, which Android can't draw by itself. */
-    private static Bitmap art(AssetManager assets, String name) {
-        try (InputStream in = assets.open("www/icons/" + name + ".svg")) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[16384];
-            for (int n; (n = in.read(buffer)) != -1; ) out.write(buffer, 0, n);
-            String svg = out.toString("UTF-8");
-            int from = svg.indexOf("base64,") + 7;
-            byte[] webp = Base64.decode(svg.substring(from, svg.indexOf('"', from)), Base64.DEFAULT);
-            return BitmapFactory.decodeByteArray(webp, 0, webp.length);
-        } catch (Exception e) {
-            Log.w("Magpie", "No picture of the magpie", e);
-            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-        }
+    @SuppressLint("SetJavaScriptEnabled")
+    private void load() {
+        ready = false;
+        WebView w = page = new WebView(getContext());
+        w.setBackgroundColor(Color.TRANSPARENT);
+        w.setVerticalScrollBarEnabled(false);
+        w.setHorizontalScrollBarEnabled(false);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowFileAccessFromFileURLs(true);
+        s.setTextZoom(100);
+        w.addJavascriptInterface(new Bridge(), "MagpieBirdAndroid");
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                Log.i("Magpie", "bird: " + m.message());
+                return true;
+            }
+        });
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView gone, RenderProcessGoneDetail detail) {
+                if (gone == page) {
+                    removeView(gone);
+                    load();
+                }
+                gone.destroy();
+                return true;
+            }
+        });
+        addView(w, new LayoutParams(Math.round(VIEW * dp), Math.round(VIEW * dp)));
+        w.loadUrl("file:///android_asset/www/perch-bird.html");
     }
 
-    private float birdWidth() { return (flying ? SWOOP_WIDTH : PERCHED_WIDTH) * dp; }
-
-    private float birdHeight() {
-        Bitmap b = flying ? swoop : perched;
-        return birdWidth() * b.getHeight() / b.getWidth();
-    }
-
-    // Her window is as small as it can be, because touches on it don't reach the app underneath.
-    // In flight there is room for a large find.
-
-    int width() { return Math.round(flying ? 250 * dp : birdWidth() + 8 * dp); }
-
-    int height() { return Math.round(flying ? 250 * dp : birdHeight() + 8 * dp); }
-
-    float originX() { return width() / 2f; }
-
-    float originY() { return height() / 2f; }
-
-    /** Where the middle of the loot hangs, from her middle. */
-    float lootX() { return (facingRight ? 1 : -1) * ((flying ? 0.43f : 0.40f) * birdWidth() + (flying ? 0 : 16 * dp)); }
-
-    float lootY() { return (flying ? 0.29f : -0.35f) * birdHeight() + (flying ? 10 : 16) * dp; }
-
+    /** Touches are for the window's own listener, never for the page. */
     @Override
-    protected void onDraw(Canvas canvas) {
-        canvas.translate(originX(), originY());
-        canvas.rotate(tilt);
-        float w = birdWidth() / 2, h = birdHeight() / 2;
-        canvas.save();
-        if (facingRight) canvas.scale(-1, 1);
-        box.set(-w, -h, w, h);
-        canvas.drawBitmap(flying ? swoop : perched, null, box, paint);
-        canvas.restore();
-        if (loot != null) {
-            float k = lootSize * dp / Math.max(loot.getWidth(), loot.getHeight()) / 2;
-            float lw = loot.getWidth() * k, lh = loot.getHeight() * k;
-            box.set(lootX() - lw, lootY() - lh, lootX() + lw, lootY() + lh);
-            canvas.drawBitmap(loot, null, box, paint);
+    public boolean onInterceptTouchEvent(MotionEvent e) { return true; }
+
+    void destroy() {
+        WebView w = page;
+        page = null;
+        removeView(w);
+        w.destroy();
+    }
+
+    /** Asks the page for something: a call on MagpieOver, with numbers in dp. */
+    void ask(String call, Object... args) {
+        if (page != null) page.evaluateJavascript("window.MagpieOver && MagpieOver." + String.format(Locale.US, call, args) + ";", null);
+    }
+
+    // ---- Her window, in pixels ----
+
+    int left() { return Math.round(viewX * dp); }
+
+    int top() { return Math.round(viewY * dp); }
+
+    int width() { return Math.max(1, Math.round(viewW * dp)); }
+
+    int height() { return Math.max(1, Math.round(viewH * dp)); }
+
+    float middleX() { return left() + spotX * dp; }
+
+    float middleY() { return top() + spotY * dp; }
+
+    private final class Bridge {
+        /** The page is there. x and y: where in it her body is. */
+        @JavascriptInterface
+        public void open(float x, float y) {
+            post(() -> {
+                spotX = x;
+                spotY = y;
+                listener.birdReady();
+            });
         }
+
+        /** Every frame while she flies. Only the newest counts. */
+        @JavascriptInterface
+        public void moved(float x, float y) {
+            viewX = x;
+            viewY = y;
+            if (told) return;
+            told = true;
+            post(() -> {
+                told = false;
+                listener.birdMoved();
+            });
+        }
+
+        @JavascriptInterface
+        public void size(float w, float h) {
+            post(() -> {
+                viewW = w;
+                viewH = h;
+                listener.birdMoved();
+            });
+        }
+
+        @JavascriptInterface
+        public void ready() { post(() -> ready = true); }
+
+        @JavascriptInterface
+        public void grabbed() { post(listener::birdGrabbed); }
+
+        @JavascriptInterface
+        public void ate() { post(listener::birdAte); }
+
+        @JavascriptInterface
+        public void done(String errand, boolean ok) { post(() -> listener.birdDone(errand, ok)); }
+
+        @JavascriptInterface
+        public void fell(float x, float y, float size, float degrees) { post(() -> listener.birdLetGo(x * dp, y * dp, size, degrees)); }
+
+        @JavascriptInterface
+        public void wood(String url, float w, float h, float standX, float standY) {
+            byte[] png = Base64.decode(url.substring(url.indexOf(',') + 1), Base64.DEFAULT);
+            Bitmap picture = BitmapFactory.decodeByteArray(png, 0, png.length);
+            if (picture != null) post(() -> listener.birdWood(picture, w, h, standX, standY));
+        }
+
+        @JavascriptInterface
+        public void failed(String why) { post(() -> listener.birdFailed(why)); }
     }
 }
