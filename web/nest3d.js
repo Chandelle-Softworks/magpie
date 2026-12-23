@@ -330,14 +330,14 @@ float lit(vec3 w,vec3 N){
   if(s.x<.001||s.y<.001||s.x>.999||s.y>.999)return 1.;
   float r=0.,a=.6;
   for(int i=0;i<20;i++){float k=(float(i)+.5)/20.,t=a+float(i)*2.39996;
-    r+=step(s.z-uBias,texture2D(tShadow,s.xy+vec2(cos(t),sin(t))*sqrt(k)*uReach).r);}
+    r+=step(s.z-uBias,textureLod(tShadow,s.xy+vec2(cos(t),sin(t))*sqrt(k)*uReach,0.).r);}
   return r/20.;}
 // How much of the sky a spot sees, from how high its surroundings stand
 float open(vec3 w,float grain){
   float o=0.,a=grain*6.2832;
   for(int i=0;i<28;i++){float k=(float(i)+.5)/28.,t=a+float(i)*2.39996,d=2.+k*k*34.;
     vec2 q=w.xy+vec2(cos(t),sin(t))*d;
-    float z=(1.-texture2D(tHigh,vec2((q.x-uPage.x)/uPage.z,1.+(q.y+uPage.y)/uPage.w)).r)*uCeiling-20.;
+    float z=(1.-textureLod(tHigh,vec2((q.x-uPage.x)/uPage.z,1.+(q.y+uPage.y)/uPage.w),0.).r)*uCeiling-20.;
     o+=clamp((z-w.z-.6)/(d*1.1),0.,1.);}
   return 1.-o/28.;}
 void main(){
