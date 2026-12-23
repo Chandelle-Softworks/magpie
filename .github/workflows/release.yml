@@ -75,10 +75,32 @@ jobs:
         with:
           files: dist/Magpie-*.apk
 
-  # Volet Ballet (the planner): on a version tag, once the APK is on the release, register it on the Installers page.
-  planner:
+  # Josiah, Dec 22, 2026: Magpie publishes automatically. Phones and the permanent link follow chandelle-releases.
+  publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build-android-apk
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.publish.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Magpie-APK
+          path: dist
+      - id: publish
+        name: Publish to chandelle-releases
+        env:
+          GH_TOKEN: ${{ secrets.CHANDELLE_RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::CHANDELLE_RELEASES_TOKEN is not set, so phones will not get this version until it is published from Volet Ballet."; exit 0; fi
+          node .github/scripts/publish.mjs "$GITHUB_REF_NAME" "dist/Magpie-$GITHUB_REF_NAME.apk"
+
+  # Volet Ballet (the planner): on a version tag, once the APK is on the release, register it on the Installers page.
+  planner:
+    # Still registers this repo's copy when publishing failed.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build-android-apk.result == 'success' }}
+    needs: [build-android-apk, publish]
     runs-on: ubuntu-latest
     steps:
       - name: Register the release and installer on Volet Ballet
@@ -88,13 +110,14 @@ jobs:
           CSEC: ${{ secrets.PLANNER_CLIENT_SECRET }}
           PLANNER: https://projects-tracker.josiahtgrindrod.workers.dev
           PROJECT: magpie
+          PUBLIC_URL: ${{ needs.publish.outputs.url }}
         run: |
           if [ -z "$CID" ] || [ -z "$CSEC" ]; then echo "::notice::No PLANNER_CLIENT_ID/SECRET: skipping Volet Ballet registration"; exit 0; fi
           set -euo pipefail
           VER="${GITHUB_REF_NAME#v}"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > rel.json
-          jq --arg v "$VER" '{installers: [(.published_at[0:10]) as $d | .assets[] | select(.name | endswith(".apk"))
-              | {url: .browser_download_url, version: $v, released_at: $d, size_bytes: .size, platform: "android", label: "Magpie for Android (APK)"}]}' rel.json > installers.json
+          jq --arg v "$VER" --arg pub "$PUBLIC_URL" '{installers: [(.published_at[0:10]) as $d | .assets[] | select(.name | endswith(".apk"))
+              | {url: (if $pub != "" then $pub else .browser_download_url end), version: $v, released_at: $d, size_bytes: .size, platform: "android", label: "Magpie for Android (APK)"}]}' rel.json > installers.json
           jq --arg p "$PROJECT" --arg v "$VER" --arg t "$GITHUB_REF_NAME" '{project_id: $p, version: $v, tag: $t, released_at: .published_at, url: .html_url, notes: "Android APK attached."}' rel.json > release.json
           H=(-H "CF-Access-Client-Id: $CID" -H "CF-Access-Client-Secret: $CSEC" -H "X-Actor: GitHub Actions" -H "Content-Type: application/json")
           curl -fsS -X PUT "${H[@]}" --data @installers.json "$PLANNER/api/projects/$PROJECT/installers" | jq -c '[.installers[] | {label, version}]'
