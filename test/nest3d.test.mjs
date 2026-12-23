@@ -147,6 +147,17 @@ test('a find lies on the one before it, and is worked out again only if somethin
   assert.ok(second.centre > first.centre + 2);
 });
 
+test('a wide face counts all over, and a tall heap is seen from its top', () => {
+  const field = Solid.heightField(200, 200), points = new Float32Array(3 * WIDE);
+  [[20, -20, 40], [180, -20, 40], [20, -180, 40]].forEach((p, i) => points.set(p, i * WIDE));
+  field.add({ points, index: new Uint32Array([0, 1, 2]) });
+  for (let x = 26; x < 100; x += 4) for (let y = 26; y < 90; y += 4) near(field.at(x, y), 40, 0.01);
+  field.now = 3;
+  for (let x = 90; x < 110; x += 2) for (let y = 90; y < 110; y += 2) field.put(x, y, 210);
+  const view = Solid.viewOf({ width: 200, height: 200, page: 200 }), p = view.project(100, 100, 210), seen = field.sight(view, p.x, p.y);
+  assert.equal(seen.who, 3); near(seen.z, 210, 2); near(seen.x, 100, 3);
+});
+
 test('the near rim hides what lies behind it until the nest is turned', () => {
   const width = 390, height = 660, rim = Nest.rimShape(width, height), field = Solid.heightField(width, height);
   for (const patch of finish(Solid.buildNest(Nest, width, height, 5)).patches) field.add(patch);

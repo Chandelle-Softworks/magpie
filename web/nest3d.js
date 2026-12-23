@@ -343,20 +343,29 @@
   function heightField(width, height) {
     const across = ceil((width + ROUND * 2) / CELL), down = ceil((height + ROUND * 2) / CELL), high = new Float32Array(across * down).fill(-8), whose = new Int16Array(across * down).fill(-1);
     const field = {
-      across, down, high, whose, now: -1,       // whose: which find is on top there, -1 for the nest itself. now: who is being put down
-      put(x, y, z) { const i = floor((x + ROUND) / CELL), j = floor((y + ROUND) / CELL); if (i >= 0 && j >= 0 && i < across && j < down) { const k = j * across + i; if (z > high[k]) { high[k] = z; whose[k] = field.now; } } },
+      across, down, high, whose, now: -1, top: -8,       // whose: which find is on top there, -1 for the nest itself. now: who is being put down
+      put(x, y, z) { const i = floor((x + ROUND) / CELL), j = floor((y + ROUND) / CELL); if (i >= 0 && j >= 0 && i < across && j < down) { const k = j * across + i; if (z > high[k]) { high[k] = z; whose[k] = field.now; if (z > field.top) field.top = z; } } },
       at(x, y) { const i = floor((x + ROUND) / CELL), j = floor((y + ROUND) / CELL); return i >= 0 && j >= 0 && i < across && j < down ? high[j * across + i] : -8; },
-      copy() { const more = heightField(width, height); more.high.set(high); more.whose.set(whose); return more; },
+      copy() { const more = heightField(width, height); more.high.set(high); more.whose.set(whose); more.top = field.top; return more; },
       // The first thing in the way of someone looking at a spot of the page: { x, y, z, who }, or null for past the nest
       sight(view, X, Y) {
-        for (let z = 130; z > -8; z -= 1.5) {
+        for (let z = field.top + 1.5; z > -8; z -= 1.5) {
           const p = view.unproject(X, Y, z), i = floor((p.x + ROUND) / CELL), j = floor((p.y + ROUND) / CELL);
           if (i >= 0 && j >= 0 && i < across && j < down && high[j * across + i] >= z) return { x: p.x, y: p.y, z, who: whose[j * across + i] };
         }
         return null;
       },
-      // Everything a solid shape covers, going along the sides of its triangles
+      // Everything a solid shape covers: along the sides of its triangles, and across the ones with room inside
       add({ points, index }, lift = 0) {
+        for (let t = 0; t < index.length; t += 3) {
+          const a = index[t] * 13, b = index[t + 1] * 13, c = index[t + 2] * 13, ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], vx = points[c] - points[a], vy = points[c + 1] - points[a + 1];
+          if (abs(ux * vy - uy * vx) < CELL * CELL) continue;
+          const n = ceil(max(abs(ux), abs(uy), abs(vx), abs(vy), abs(ux - vx), abs(uy - vy)) / CELL * 1.4);
+          for (let i = 1; i < n; i++) for (let j = 1; i + j < n; j++) {
+            const u = i / n, v = j / n;
+            field.put(points[a] + ux * u + vx * v, -points[a + 1] - uy * u - vy * v, points[a + 2] + (points[b + 2] - points[a + 2]) * u + (points[c + 2] - points[a + 2]) * v + lift);
+          }
+        }
         for (let t = 0; t < index.length; t += 3) for (let e = 0; e < 3; e++) {
           const a = index[t + e] * 13, b = index[t + ((e + 1) % 3)] * 13;
           if (a > b && e) continue;
