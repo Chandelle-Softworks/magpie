@@ -16,6 +16,7 @@
   const PHOTOS_AT_ONCE = 2;
   const CLOSER = 2.6;              // searching a photo closely, a first piece is this much smaller than it
   const CLOSEST = 1.8;             // and a second piece this much smaller again
+  const AIM_SHARES = [1, 0.7, 0.5, 0.36, 0.26, 0.18, 0.12]; // how much of a photo she looks at round your finger
   const PATIENCE_MS = 9000;        // on a slow phone she stops there
   const SAME_THING = 0.6;          // overlap between the quick cutout and the sharp one
   const SURE_SAME = 0.85;
@@ -126,6 +127,7 @@
         const whole = best;
         best = null;
         await search(close);
+        if (best) best.within = photos[0].box;
         // What she cut out of a photo that is not shiny itself is a sleeve that caught the light
         if (!best || best.wanted < WANTED / 2 || (whole && photos[0].wanted >= WANTED && whole.wanted > best.wanted)) best = whole;
       }
@@ -164,6 +166,69 @@
     if (top.wanted < WANTED) return null;
     const [w, h] = fitArea(top.box.w * W, top.box.h * H, GLANCE_AREA);
     return { ...top, img: eyes.part(top.box, w, h) };
+  }
+
+  // You pointed at it. She tries for it in the photo it is in and in ever smaller pieces round your
+  // finger. The real thing comes out the same at several sizes; a sleeve or half a hand does not. So she
+  // takes what the tries agree on, and rather something that shines.
+  async function aim(eyes, at, { hungry = false, want }) {
+    const W = eyes.width, H = eyes.height, small = eyes.whole(SCREEN_WIDTH);
+    const holds = (b) => at.x >= b.x && at.x <= b.x + b.w && at.y >= b.y && at.y <= b.y + b.h;
+    const photo = feed.findPanels(small, [])
+      .map((q) => ({ x: q.x / small.width, y: q.y / small.height, w: q.w / small.width, h: q.h / small.height }))
+      .find(holds) || { x: 0, y: 0, w: 1, h: 1 };
+    const photoLook = await brain.see(eyes.part(photo, brain.SIDE, brain.SIDE));
+    if (hungry && brain.tastiness(photoLook.v) > FOOD) return { eat: { x: at.x - 0.02, y: at.y - 0.01, w: 0.04, h: 0.02 } };
+    const short = Math.min(photo.w * W, photo.h * H), tries = [];
+    for (const share of AIM_SHARES) {
+      if (short * share < 40) break;
+      let box = photo;
+      if (share < 1) {
+        const w = (short * share) / W, h = (short * share) / H;
+        box = {
+          x: Math.max(photo.x, Math.min(photo.x + photo.w - w, at.x - w / 2)),
+          y: Math.max(photo.y, Math.min(photo.y + photo.h - h, at.y - h / 2)), w, h
+        };
+      }
+      const [w, h] = fitArea(box.w * W, box.h * H, GLANCE_AREA);
+      const img = eyes.part(box, w, h);
+      const tap = { x: (at.x - box.x) / box.w, y: (at.y - box.y) / box.h };
+      const seg = cutter.segmentSubject(img, tap.x, tap.y);
+      if (!seg.ok || !seg.bbox || !touches(seg.mask, w, h, tap)) continue;
+      const thing = {
+        x: box.x + (seg.bbox.minX / w) * box.w, y: box.y + (seg.bbox.minY / h) * box.h,
+        w: (seg.bbox.width / w) * box.w, h: (seg.bbox.height / h) * box.h
+      };
+      tries.push({ box, img, seg, thing, tap, cut: feed.cutOff(seg.mask, w, h), size: Math.min(1, seg.coverage / 0.04) });
+    }
+    let best = null, bestScore = -1;
+    for (const t of tries) {
+      const agreed = tries.reduce((sum, o) => (o === t ? sum : sum + shared(t.thing, o.thing) * (1 - o.cut)), 0.3);
+      const score = agreed * (1 - t.cut) ** 2 * (0.5 + 0.5 * Math.min(1, t.seg.shine || 0)) * (0.7 + 0.3 * t.size);
+      if (score > bestScore) { best = t; bestScore = score; }
+    }
+    if (!best) return null;
+    const { box, img, seg, thing, tap } = best;
+    const look = await brain.see(eyes.part(thing, brain.SIDE, brain.SIDE));
+    return {
+      box, within: photo, thing, look, photo: photoLook, print: feed.fingerprint(img, seg.mask), wanted: want(look), whole: false, at: tap,
+      seg: { mask: seg.mask, w: img.width, h: img.height }
+    };
+  }
+
+  // How much of two boxes is the same place: 1 for the same box, 0 for apart
+  function shared(a, b) {
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return w > 0 && h > 0 ? (w * h) / (a.w * a.h + b.w * b.h - w * h) : 0;
+  }
+
+  // Whether a cutout is where your finger was, give or take the finger
+  function touches(mask, w, h, tap) {
+    const r = Math.max(2, Math.round(Math.min(w, h) * 0.06)), cx = Math.round(tap.x * w), cy = Math.round(tap.y * h);
+    for (let y = Math.max(0, cy - r); y <= Math.min(h - 1, cy + r); y++) {
+      for (let x = Math.max(0, cx - r); x <= Math.min(w - 1, cx + r); x++) if (mask[y * w + x] >= 128) return true;
+    }
+    return false;
   }
 
   // A cutout at another size, its edge smoothed
@@ -206,7 +271,17 @@
     return { img, mask };
   }
 
-  global.MagpiePerchEyes = { choose, cutOut };
+  // The photo to keep with it for cutting it out again: with more round it than she needed herself
+  function surroundings(eyes, { box, within = box }) {
+    const w = Math.min(within.w, box.w * 2.5), h = Math.min(within.h, box.h * 2.5);
+    const b = {
+      x: Math.max(within.x, Math.min(within.x + within.w - w, box.x + (box.w - w) / 2)),
+      y: Math.max(within.y, Math.min(within.y + within.h - h, box.y + (box.h - h) / 2)), w, h
+    };
+    return { at: b, img: eyes.part(b, ...fitArea(w * eyes.width, h * eyes.height, CUT_AREA)) };
+  }
+
+  global.MagpiePerchEyes = { choose, aim, cutOut };
 
   // ---- From here on, only inside the Android app ----
   const android = global.MagpiePerchAndroid;
@@ -217,6 +292,7 @@
   let wantFrom = null;
   let holding = null;
   let seen = null;
+  let turn = 0;                    // which look this is; an older one gives up as soon as a new one begins
 
   function picture(base64, width, height) {
     const raw = atob(base64), data = new Uint8ClampedArray(raw.length);
@@ -255,26 +331,41 @@
     return heard;
   }
 
-  async function look(asked) {
+  const stillOn = (mine) => { if (mine !== turn) throw new Error('interrupted'); };
+
+  // at = where you pointed, as shares of the screen, or null
+  async function look(asked, mine, at) {
     const hungry = taste.hungry(await tasteNow());
     if (!seen) seen = await store.getSetting('perchSeen', []);
     const eyes = screenEyes();
-    const pick = await choose(eyes, { bird: JSON.parse(android.bird()), asked, hungry, want, seen });
+    const judged = (x) => { stillOn(mine); return want(x); };
+    const pick = at ? await aim(eyes, at, { hungry, want: judged })
+      : await choose(eyes, { bird: JSON.parse(android.bird()), asked, hungry, want: judged, seen });
+    stillOn(mine);
     if (!pick) return null;
     const calm = Boolean(await store.getSetting('reduceMotion', false));
-    if (pick.eat) {
-      let learned = 0;
-      await store.updateSetting('taste', (t) => { const res = taste.feed(t); learned = res.learned; return res.taste; });
-      android.mood(false);
-      return { eat: pick.eat, learned, calm };
-    }
+    if (pick.eat) return { eat: pick.eat, calm };
     const { img, mask } = cutOut(eyes, pick);
+    const { at: roundAt, img: round } = surroundings(eyes, pick);
     const photo = document.createElement('canvas');
-    photo.width = img.width;
-    photo.height = img.height;
-    photo.getContext('2d').putImageData(img, 0, 0);
+    photo.width = round.width;
+    photo.height = round.height;
+    photo.getContext('2d').putImageData(round, 0, 0);
+    // Where in that photo she cut, so that editing starts from it
+    const stencil = document.createElement('canvas'), cut = document.createElement('canvas');
+    stencil.width = img.width;
+    stencil.height = img.height;
+    const solid = new ImageData(img.width, img.height);
+    for (let i = 0; i < mask.length; i++) if (mask[i] >= 128) solid.data[i * 4 + 3] = 255;
+    stencil.getContext('2d').putImageData(solid, 0, 0);
+    cut.width = round.width;
+    cut.height = round.height;
+    const kx = round.width / roundAt.w, ky = round.height / roundAt.h;
+    cut.getContext('2d').drawImage(stencil, (pick.box.x - roundAt.x) * kx, (pick.box.y - roundAt.y) * ky, pick.box.w * kx, pick.box.h * ky);
+    stillOn(mine);
     holding = {
-      asked, print: pick.print, photo: pick.photo.v, look: taste.pack(pick.look),
+      cutDataUrl: cut.toDataURL('image/png'),
+      asked, aimed: Boolean(at), print: pick.print, photo: pick.photo.v, look: taste.pack(pick.look),
       stickerDataUrl: cutter.renderStickerDataUrl(img, mask, 'object'),
       originalDataUrl: photo.toDataURL('image/jpeg', 0.72),
       palette: colour.extractPaletteFromImageData(img, mask, 5)
@@ -290,17 +381,27 @@
   }
 
   global.MagpiePerch = {
-    // { thing, sticker, calm }, { eat, learned, calm }, or null. When you asked and she comes back empty: { nothing: why }
-    async look(asked) {
+    // { thing, sticker, calm }, { eat, calm }, or null. When you asked and she comes back empty: { nothing: why }
+    async look(asked, mine, at = null) {
       let found = null;
+      turn = mine;
       try {
-        found = await look(asked);
+        found = await look(asked, mine, at);
         if (!found && asked) found = { nothing: blank() ? 'blank' : 'plain' };
       } catch (err) {
+        if (mine !== turn) return;
         console.error('look', err && err.stack);
         if (asked) found = { nothing: 'muddled', why: String((err && err.message) || err).slice(0, 160) };
       }
-      android.saw(JSON.stringify(found));
+      if (mine === turn) android.saw(JSON.stringify(found), mine);
+    },
+
+    // She has eaten what was on the screen
+    async ate() {
+      let learned = 0;
+      await store.updateSetting('taste', (t) => { const res = taste.feed(t); learned = res.learned; return res.taste; });
+      android.mood(false);
+      android.fed(learned);
     },
 
     // She got it home and nobody objected: into the nest it goes
@@ -316,15 +417,15 @@
       await store.saveFind({
         id, nestId: nests.some((n) => n.id === active) ? active : nests[0].id,
         kind: 'object', title: 'Swooped find', fontName: '', note: '', hex: '', colorName: '', level: 'shiny',
-        stickerDataUrl: h.stickerDataUrl, originalDataUrl: h.originalDataUrl, palette: h.palette,
+        stickerDataUrl: h.stickerDataUrl, originalDataUrl: h.originalDataUrl, cutDataUrl: h.cutDataUrl, palette: h.palette,
         look: h.look, swooped: true,
         x: 0.24 + Math.random() * 0.52, y: 0.24 + Math.random() * 0.48,
         angle: Math.round((Math.random() - 0.5) * 26), scale: 1, zIndex: top + 1, createdAt: now, updatedAt: now
       });
       await store.updateSetting('perchHaul', (n) => (n || 0) + 1);
-      await teach(id, h.asked ? 'asked' : 'kept', h.look);
+      await teach(id, h.aimed ? 'chosen' : h.asked ? 'asked' : 'kept', h.look);
       await remember(h);
-      android.stashed();
+      android.stashed(id);
     },
 
     // Told to drop it, and she did. It is not saved anywhere. Whether she learned is another matter.
@@ -335,6 +436,13 @@
       const heard = await teach('drop-' + Date.now(), 'dropped', h.look);
       await remember(h, heard ? 0 : Date.now() + GRUDGE_MS);
       android.scolded(heard);
+    },
+
+    // Swapped for something else you want more. That says nothing against it, but she leaves it for now.
+    async swapped() {
+      const h = holding;
+      holding = null;
+      if (h) await remember(h, Date.now() + GRUDGE_MS);
     }
   };
 
@@ -364,7 +472,7 @@
     // One picture at a time
     let last = Promise.resolve();
     brain.use((pixels) => {
-      const mine = last.then(async () => (await session.run({ pixel_values: new ort.Tensor('float32', pixels, [1, 3, brain.SIDE, brain.SIDE]) })).image_embeds.data);
+      const mine = last.then(async () => { android.thinking(); return (await session.run({ pixel_values: new ort.Tensor('float32', pixels, [1, 3, brain.SIDE, brain.SIDE]) })).image_embeds.data; });
       last = mine.catch(() => {});
       return mine;
     }, global.MagpieShinyWords);

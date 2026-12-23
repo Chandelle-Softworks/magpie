@@ -718,6 +718,7 @@ html, body {
   padding: 13px; border-radius: 16px;
   background: rgba(8, 14, 27, 0.62); border: 1px solid rgba(244, 196, 48, 0.24);
 }
+.card-bird { height: 34px; margin-right: 8px; vertical-align: middle; }
 .cloud-card-head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
 }
