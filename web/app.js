@@ -250,6 +250,13 @@
     return new Promise((resolve) => {
       $('bird-speech').textContent = line;
       const overlay = $('bird-overlay');
+      if (wings.solid && !state.reduceMotion) {
+        overlay.classList.remove('hidden');
+        const size = Math.min(260, window.innerWidth * 0.62);
+        wings.moment({ x: window.innerWidth / 2 - size * 0.42, y: window.innerHeight / 2 - 40, facing: 'left', size }, durationMs);
+        setTimeout(() => { overlay.classList.add('hidden'); resolve(); }, durationMs);
+        return;
+      }
       const carrier = $('bird-carrier');
       const loot = $('carried-loot');
 
@@ -300,15 +307,41 @@
     return document.querySelector(`${state.isGridView ? '#grid-view .grid-card' : '#nest-canvas .nest-item'}[data-id="${id}"]`);
   }
 
-  function nudgeWatcher() {
-    const w = $('nest-watcher');
-    w.classList.remove('poked');
-    void w.offsetWidth;
-    w.classList.add('poked');
+  // ---- Her helping out ----
+  const still = () => state.reduceMotion;
+  // What she does is told to the page as 'magpie' events ({ name, ... }), for sounds and the like
+  const tell = (name, detail) => window.dispatchEvent(new CustomEvent('magpie', { detail: { name, ...detail } }));
+  const wings = MagpieNestBird.create({ layer: $('magpie-layer'), place: herPlace, still, onEvent: tell, onFrame: aroundHer })
+    || MagpieWings.create({ layer: $('flight-layer'), perch: $('nest-watcher'), still });
+  document.body.classList.toggle('bird3d', wings.solid);
+  if (wings.solid) $('empty-branch').innerHTML = MagpieNest.pieceSvg('branch', 11);
+
+  // Where she belongs when there is nothing to do: feet on something real, or null for off the page
+  function herPlace() {
+    if (!$('settings-modal').classList.contains('hidden')) {
+      const r = $('settings-modal').firstElementChild.getBoundingClientRect();
+      return { id: 'settings', x: r.right - 92, y: r.top + 3, facing: 'left', size: 150, key: true, keyAt: middleOf($('btn-settings')) };
+    }
+    if (!$('studio-modal').classList.contains('hidden') || state.isGridView) return null;
+    if (!state.finds.length) {
+      const r = $('empty-branch').getBoundingClientRect();
+      return { id: 'empty', x: r.left + r.width * 0.46, y: r.top + r.height * 0.5, facing: 'left', size: 250, key: !state.movedIn };
+    }
+    const r = $('nest-canvas').getBoundingClientRect(), rim = MagpieNest.rimShape(r.width, r.height);
+    const p = MagpieNest.rimPoint(rim, -1.08, -rim.thickness * 0.34);
+    return { id: 'rim', x: r.left + p.x, y: r.top + p.y, facing: 'left', size: 160 };
   }
 
-  // ---- Her helping out ----
-  const wings = MagpieWings.create({ layer: $('flight-layer'), perch: $('nest-watcher'), still: () => state.reduceMotion });
+  // The parts of the page a finger can touch her by go where she goes
+  function aroundHer({ body, mode }) {
+    const watcher = $('nest-watcher'), knob = $('turn-knob');
+    const place = (el, box) => { el.style.left = `${body.x - box.left}px`; el.style.top = `${body.y - box.top}px`; };
+    if (!knob.classList.contains('hidden')) place(knob, $('nest-canvas').getBoundingClientRect());
+    else if (!watcher.classList.contains('hidden')) {
+      place(watcher, $('nest-canvas').getBoundingClientRect());
+      watcher.classList.toggle('away', mode !== 'stand');
+    }
+  }
 
   // Where the middle of something in the nest is right now, mid-animation or not
   function middleOf(el) {
@@ -338,15 +371,16 @@
   }
 
   function roomiestCorner(el, thing) {
-    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el), heldCorner(el));
+    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance);
   }
 
   let hold = null;
   const isHolding = (el) => Boolean(hold) && hold.el === el && wings.follows(hold.where);
   const heldCorner = (el) => (isHolding(el) ? hold.corner : -1);
 
-  // She takes hold of it by a corner and keeps hold wherever it goes
-  function takeHold(el, get, corner = roomiestCorner(el, get()), arrive = null) {
+  // She takes hold of it by a corner and keeps hold wherever it goes. stand: it is staying put, so she does it
+  // on her feet
+  function takeHold(el, get, corner = roomiestCorner(el, get()), arrive = null, stand = false) {
     finishFlight();
     if (!isHolding(el) || hold.corner !== corner) {
       let flip = false;
@@ -357,13 +391,13 @@
           if (!el.isConnected || !el.offsetWidth) return null;
           const thing = get(), middle = middleOf(el);
           const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reach);
-          const pose = MagpieWings.pose(middle, grip, flip);
+          const pose = wings.stance(middle, grip, flip);
           flip = pose.flip;
           return { x: grip.x, y: grip.y, tilt: pose.tilt, flip };
         }
       };
     }
-    wings.help(hold.where, { arrive });
+    wings.help(hold.where, { arrive, hold: true, stand });
   }
 
   // She brings a nest piece in from wherever she is, already holding it the way she'll set it down.
@@ -477,10 +511,8 @@
       flight.late = setTimeout(flight.finish, 3500);
       wings.help(() => ({ ...from, scale: CARRY_SCALE }), {
         near: 34,
-        arrive() {
-          wings.give(lootOf(find));
-          wings.help(over(0), { arrive: flight.finish });
-        }
+        take: () => lootOf(find),
+        arrive: () => wings.help(over(0), { arrive: flight.finish })
       });
     });
   }
@@ -623,6 +655,7 @@
       drawNest();
     }
     placeKnob();
+    wings.refresh();
   }
 
   function moveIn() {
@@ -865,13 +898,11 @@
     const { el } = p, thing = p.get(), canvas = $('nest-canvas');
     const middle = { x: (thing.x ?? 0.5) * canvas.clientWidth, y: (thing.y ?? 0.5) * canvas.clientHeight };
     const shape = [middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1];
-    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el), heldCorner(el));
-    if (p.corner !== corner || !isHolding(el)) {
-      p.corner = corner;
-      takeHold(el, p.get, corner);
-    }
+    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el), heldCorner(el), wings.solid ? 60 : 44, wings.stance);
+    p.corner = corner;
+    takeHold(el, p.get, corner, null, true);
     const grip = MagpieWings.corner(...shape, corner, reachOf(el));
-    const { body } = MagpieWings.pose(middle, grip);
+    const { body } = wings.stance(middle, grip);
     const knob = $('turn-knob');
     knob.style.left = `${body.x}px`;
     knob.style.top = `${body.y}px`;
@@ -1148,14 +1179,10 @@
     void env.offsetWidth;
     env.classList.add('rustle');
     if (!state.reduceMotion) {
-      // One lap of the nest, stirring it up
       finishFlight();
       hideKnob();
-      const box = $('nest-canvas').getBoundingClientRect(), began = performance.now();
-      wings.help(() => {
-        const a = -0.6 - ((performance.now() - began) / 620) * Math.PI * 2;
-        return { x: box.left + box.width * (0.5 + 0.3 * Math.cos(a)), y: box.top + box.height * (0.5 + 0.28 * Math.sin(a)) };
-      }, { linger: 640 });
+      const box = state.isGridView ? null : $('nest-canvas').getBoundingClientRect();
+      if (box) wings.stir({ x: box.left + box.width * 0.5, y: box.top + box.height * 0.5, rx: box.width * 0.3, ry: box.height * 0.28 }, 1700);
     }
 
     const now = Date.now();
@@ -1828,11 +1855,11 @@
       // She sees it off, then heads home
       const thrown = performance.now();
       const clamp = (v, max, rim) => Math.max(rim, Math.min(max - rim, v));
-      wings.help(() => {
+      wings.seeOff(() => {
         const k = Math.min(1, (performance.now() - thrown) / duration) * (points.length - 1);
         const a = points[Math.floor(k)], b = points[Math.ceil(k)], part = k % 1;
-        return { x: clamp(a.x + (b.x - a.x) * part, window.innerWidth, 110), y: clamp(a.y + (b.y - a.y) * part, window.innerHeight, 110) };
-      }, { linger: 420 });
+        return { x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part };
+      }, wings.solid ? 700 : 420);
       const end = points[points.length - 1];
       state.wentOut = { x: clamp(end.x, window.innerWidth, -130), y: clamp(end.y, window.innerHeight, -130) };
     }
@@ -1849,6 +1876,17 @@
     closeInspector();
     const quip = DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)];
     const el = $('nest-canvas').querySelector(`.nest-item[data-id="${find.id}"]`);
+    const card = wings.solid && state.isGridView && !state.reduceMotion && findElement(find.id);
+    if (card) {
+      // From the grid she picks it up and flies off with it
+      const spot = middleOf(card);
+      await new Promise((gone) => {
+        setTimeout(gone, 1100);
+        wings.help(() => spot, { near: 30, take: () => { card.classList.add('carried'); return lootOf(find); }, arrive: () => { gone(); wings.home(0); } });
+      });
+      if (state.finds.includes(find)) await tossOut(find, quip);
+      return;
+    }
     if (!el || state.isGridView || state.reduceMotion) {
       haptic('rummage');
       await showBirdMoment(quip, 1550, find, 'discard');
@@ -1857,7 +1895,7 @@
     }
     el.style.pointerEvents = 'none';
     await new Promise((there) => {
-      takeHold(el, () => find, undefined, there);
+      takeHold(el, () => find, undefined, there, true);
       setTimeout(there, 900);
     });
     if (!state.finds.includes(find)) return;
@@ -1992,7 +2030,7 @@
     bindBuilding();
 
     $('nest-watcher').addEventListener('click', () => {
-      nudgeWatcher();
+      wings.poke();
       haptic('tap');
       if (!tossUndoShowing()) {
         const quips = state.hungry ? HUNGRY_QUIPS : WATCHER_QUIPS;
@@ -2388,6 +2426,10 @@
       refreshPerchUI();
       $('settings-modal').classList.remove('hidden');
     });
+    // Opening or closing a sheet can change where she belongs
+    const sheets = new MutationObserver(() => wings.refresh());
+    for (const id of ['settings-modal', 'studio-modal']) sheets.observe($(id), { attributes: true, attributeFilter: ['class'] });
+    for (const kind of ['pointerdown', 'pointermove']) window.addEventListener(kind, (e) => wings.glance(e.clientX, e.clientY), { passive: true });
     for (const id of ['btn-perch', 'btn-nest-perch']) $(id).addEventListener('click', () => {
       if (!perchBridge) return;
       if (JSON.parse(perchBridge.perchStatus()).out) perchBridge.stopPerch();
