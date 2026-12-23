@@ -37,6 +37,8 @@
   function create({ layer, place, still, onEvent, onFrame }) {
     const bird = global.Magpie3D && global.Magpie3D.create({ layer, size: SIZE, still, onEvent, frame: onFrame });
     if (!bird) return null;
+    // Her bill keeps time with the recording that plays
+    const speak = (ms) => { bird.call(global.MagpieSounds ? global.MagpieSounds.pickCall() : ms); };
     // task: what she is busy with, null when she is home or on her way. at: the place she is or is heading for
     // perch: the very point she stands on. It is a plain object, not a function, so that she can rest between
     // movements; it is changed when the page moves under her.
@@ -155,7 +157,7 @@
       const mine = begin({});
       layer.classList.add('above');
       bird.flyTo(spot, { quick: true });
-      bird.call(Math.min(900, ms * 0.8));
+      speak(Math.min(900, ms * 0.8));
       timer = setTimeout(() => {
         if (!mine()) return;
         task = null;
@@ -166,8 +168,8 @@
     return {
       solid: true, stance, help, home, refresh, seeOff, stir, moment,
       letGo: () => { bird.release(); },
-      poke: () => { bird.startle(); bird.call(700); },
-      call: (ms) => { bird.call(ms); },
+      poke: () => { bird.startle(); speak(700); },
+      call: speak,
       // Something moved near her; she looks for a moment
       glance(x, y) {
         if (task || !at || at === 'out' || still()) return;
