@@ -117,14 +117,19 @@ const Bird = (() => {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     return g;
   }
+  // Her neck bends as one even curve from the shoulders (z = NECK_FROM) to the back of the skull, so it never kinks
+  const NECK_FROM = .44, NECK_LONG = .66, NECK_HIGH = .16;
   const NECK = {
-    uNeckP: { value: V(0, .13, .62) }, uNeckA: { value: new THREE.Vector4(1, 0, 0, 0) }, uReach: { value: 0 }, uJaw: { value: 0 }, uPuff: { value: 0 }, uBlink: { value: 0 }, uFold: { value: 0 }
+    uNeckP: { value: V(NECK_HIGH, NECK_FROM, NECK_LONG) }, uNeckA: { value: new THREE.Vector4(1, 0, 0, 0) }, uReach: { value: 0 }, uJaw: { value: 0 }, uPuff: { value: 0 }, uBlink: { value: 0 }, uFold: { value: 0 }
   };
   const NECK_GLSL = /* glsl */`
     uniform vec3 uNeckP;uniform vec4 uNeckA;uniform float uReach,uJaw,uPuff;
     vec3 rot(vec3 v,vec3 k,float a){float c=cos(a),s=sin(a);return v*c+cross(k,v)*s+k*dot(k,v)*(1.-c);}
-    float neckW(float z){return smoothstep(.42,1.02,z);}
-    vec3 neck(vec3 p,float w){p.z+=uReach*w;return uNeckP+rot(p-uNeckP,uNeckA.xyz,uNeckA.w*w);}
+    float neckW(float z){return clamp((z-uNeckP.y)/uNeckP.z,0.,1.);}
+    // w: how far along the neck this part is rooted
+    vec3 neck(vec3 p,float w){vec3 k=uNeckA.xyz,e=vec3(0.,0.,1.);float A=uNeckA.w,f=A*w,L=uNeckP.z;
+      vec3 c=A<1e-3?e*L*w:L/A*(e*sin(f)+cross(k,e)*(1.-cos(f))+k*k.z*(f-sin(f)));
+      return vec3(0.,uNeckP.x,uNeckP.y)+c+rot(p-vec3(0.,uNeckP.x,uNeckP.y+L*w)+e*uReach*w,k,f);}
     vec3 neckN(vec3 n,float w){return rot(n,uNeckA.xyz,uNeckA.w*w);}`;
 
   const FEATHER_VS = /* glsl */`
@@ -169,7 +174,7 @@ const Bird = (() => {
         float m=smoothstep(.17,.23,z+wob)*(1.-smoothstep(.70,.75,z+.10*x*x+wob*.6));
         m*=1.-smoothstep(.50,.62,x+wob*2.);m*=smoothstep(-.97,-.88,x);
         white*=m*(1.-.92*uFold);dark=mix(dark,vec3(.03,.027,.028),.7);gloss=mix(.35,1.,1.-smoothstep(.3,.7,z));
-      }else if(kind>2.5){h=mix(vP.y,.36,smoothstep(0.,.3,z));h=mix(h,.60,smoothstep(.42,.72,z));h=mix(h,.86,smoothstep(.78,.96,z));gloss=1.25;}
+      }else if(kind>2.5){h=mix(vP.y,.36,smoothstep(0.,.3,z));h=mix(h,.60,smoothstep(.42,.72,z));h=mix(h,.86,smoothstep(.78,.96,z));gloss=1.8;}
       else if(kind>1.5){h+=.10*z-.05*x;h=mix(h,.60+.05*z,uFold*.8);gloss=mix(1.,.34,uFold);}   // closed, a deep blue panel
       vec3 cream=vec3(.86,.83,.75)*(.93+.07*rib)*(kind<.5?mix(.80,1.,smoothstep(.1,.7,z)):1.);
       vec3 alb=mix(dark,cream,white);
@@ -241,7 +246,7 @@ const Bird = (() => {
     };
     // skin below the feathers, so no gap ever shows through
     add(loft(60, 30, (t, a) => { const z = lerp(-1.25, 1.5, t), p = skin(z, a), n = skinN(z, a); return [p.x - n.x * .02, p.y - n.y * .02, p.z]; }),
-      (x, y, z) => { const r = ring(z), th = Math.atan2(x / r[1], (y - r[0]) / (y > r[0] ? r[2] : r[3])); const w = coat(z, th); return [lerp(.01, .6, w), lerp(.012, .57, w), lerp(.018, .5, w)]; }, 0, 0, (z) => sstep(.42, 1.02, z));
+      (x, y, z) => { const r = ring(z), th = Math.atan2(x / r[1], (y - r[0]) / (y > r[0] ? r[2] : r[3])); const w = coat(z, th); return [lerp(.01, .6, w), lerp(.012, .57, w), lerp(.018, .5, w)]; }, 0, 0, (z) => clamp((z - NECK_FROM) / NECK_LONG, 0, 1));
     const dark = [.022, .023, .027];
     add(loft(18, 18, (t, a) => {                       // upper bill: stout, with a small hooked tip
       const w = .088 * Math.pow(1 - t, .62) + .004, up = .098 * Math.pow(1 - Math.pow(t, 1.9), .8) + .004, c = Math.cos(a);
@@ -474,7 +479,10 @@ const Bird = (() => {
     // Where the tip of her bill is, in world space
     function bill(P, out) {
       const k = neckOf(P);
-      return out.set(0, .198 + (P.jaw || 0) * -.05, 1.745 + P.reach).sub(NECK.uNeckP.value).applyAxisAngle(a.set(k[0], k[1], k[2]), k[3]).add(NECK.uNeckP.value).applyMatrix4(root.matrix);
+      const A = k[3], sn = Math.sin(A), cs = Math.cos(A), L = NECK_LONG; a.set(k[0], k[1], k[2]);
+      out.set(0, .198 + (P.jaw || 0) * -.05 - NECK_HIGH, 1.745 + P.reach - NECK_FROM - L).applyAxisAngle(a, A);
+      if (A < 1e-3) out.z += L; else out.add(n.set(k[1] * (1 - cs) + k[0] * k[2] * (A - sn), -k[0] * (1 - cs) + k[1] * k[2] * (A - sn), sn + k[2] * k[2] * (A - sn)).multiplyScalar(L / A));
+      out.y += NECK_HIGH; out.z += NECK_FROM; return out.applyMatrix4(root.matrix);
     }
     function setRoot(pos, quat, scale = 1) { root.matrix.compose(pos, quat, a.set(scale, scale, scale)); root.matrixWorldNeedsUpdate = true; }
 

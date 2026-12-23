@@ -98,6 +98,7 @@
     gaze: [-0.24, 42, 1], neckYaw: [0, 42, 1], neckRoll: [0, 36, 1], reach: [0, 24, 1], jaw: [0, 60, 1],
     puff: [0.2, 9, 1], ruffle: [0, 14, 1], legs: [1, 13, 1], grip: [1, 18, 1], crouch: [0, 19, 0.62], blink: [0, 70, 1], hug: [0, 11, 1]
   };
+  const NECK_EASY = 0.85;   // how far her neck bends down before her body goes with it
   const JAW_HOLD = 0.085;   // the gap a held thing leaves
 
   // Small things she does on her feet. Each part's keys are [share of the time, value]; `rel` parts add on top.
@@ -107,7 +108,7 @@
     flick: { ms: 420, neckYaw: [[0, 0], [0.32, -0.75], [0.56, 0.95], [1, 0.3]], neckRoll: [[0, 0], [0.32, 0.3], [0.56, -0.35], [1, 0]], gaze: [[0, 0.1], [0.32, 0.45], [0.56, -0.35], [1, -0.1]], jaw: [[0, JAW_HOLD], [0.46, JAW_HOLD], [0.56, 0.5], [0.8, 0.1], [1, 0]], at: [[0.52, 'open']] },
     toss: { ms: 640, pitch: [[0, -0.5], [0.35, 0.3], [0.6, 0.05], [1, -0.3]], gaze: [[0, 0.3], [0.32, 1.2], [0.45, 1.15], [0.66, 0.1], [1, 0.4]], neckYaw: [[0, 0], [0.4, -0.25], [0.66, 1.05], [1, 0]], neckRoll: [[0, 0], [0.4, 0], [0.66, -0.5], [1, 0]], crouch: [[0, 0.1], [0.35, 0.7], [1, 0.2]], jaw: [[0, 0], [0.25, 0.3], [0.4, JAW_HOLD], [0.6, JAW_HOLD], [0.68, 0.45], [1, 0]], tailPitch: [[0, 0], [0.35, 0.2], [0.66, -0.1], [1, 0]], at: [[0.36, 'peck'], [0.66, 'rummage']] },
     rouse: { ms: 1500, puff: [[0, 0.2], [0.3, 1.5], [0.7, 1.4], [1, 0.2]], ruffle: [[0, 0], [0.35, 0], [0.45, 4], [0.7, 3.5], [0.85, 0], [1, 0]], fold: [[0, 1], [0.3, 0.9], [0.7, 0.88], [1, 1]], shake: [[0, 0], [0.36, 0], [0.45, 1], [0.7, 0.9], [0.84, 0], [1, 0]], spread: [[0, 0.04], [0.45, 0.3], [0.7, 0.25], [1, 0.04]], crouch: [[0, 0], [0.4, 0.35], [1, 0]], at: [[0.4, 'rouse']] },
-    preen: { ms: 3600, gaze: [[0, -0.2], [0.1, 1.15], [0.9, 1.2], [1, -0.2]], neckYaw: [[0, 0], [0.1, 0.75], [0.5, 0.95], [0.9, 0.7], [1, 0]], neckRoll: [[0, 0], [0.1, 0.45], [0.9, 0.5], [1, 0]], puff: [[0, 0.2], [0.1, 0.75], [0.9, 0.7], [1, 0.2]], pitch: [[0, -0.74], [0.1, -0.86], [0.9, -0.84], [1, -0.74]], nibble: [[0, 0], [0.12, 1], [0.86, 1], [0.92, 0], [1, 0]], at: [[0.12, 'preen']] },
+    preen: { ms: 3600, gaze: [[0, -0.2], [0.1, 0.8], [0.9, 0.85], [1, -0.2]], neckYaw: [[0, 0], [0.1, 0.75], [0.5, 0.95], [0.9, 0.7], [1, 0]], neckRoll: [[0, 0], [0.1, 0.45], [0.9, 0.5], [1, 0]], puff: [[0, 0.2], [0.1, 0.75], [0.9, 0.7], [1, 0.2]], nibble: [[0, 0], [0.12, 1], [0.86, 1], [0.92, 0], [1, 0]], at: [[0.12, 'preen']] },
     wipe: { ms: 1100, pitch: [[0, -0.74], [0.2, 0.2], [0.8, 0.2], [1, -0.74]], gaze: [[0, 0], [0.2, 1.1], [0.8, 1.1], [1, -0.24]], neckYaw: [[0, 0], [0.2, -0.45], [0.35, 0.45], [0.5, -0.45], [0.65, 0.45], [0.8, 0], [1, 0]], neckRoll: [[0, 0], [0.2, 0.75], [0.35, -0.75], [0.5, 0.75], [0.65, -0.75], [0.8, 0], [1, 0]], crouch: [[0, 0], [0.2, 0.65], [0.8, 0.65], [1, 0]], tailPitch: [[0, 0], [0.2, 0.2], [0.8, 0.2], [1, 0]], at: [[0.2, 'wipe']] },
     startle: { ms: 520, fold: [[0, 1], [0.18, 0.35], [0.5, 0.55], [1, 1]], amp: [[0, 0], [0.15, 0.5], [0.5, 0.3], [0.8, 0], [1, 0]], mean: [[0, 0.3], [0.2, 0.9], [1, 0.3]], puff: [[0, 0], [0.7, 0], [1, 0.2]], pitch: [[0, -0.74], [0.25, -0.95], [1, -0.74]], spread: [[0, 0.04], [0.25, 0.45], [1, 0.04]], gaze: [[0, -0.24], [0.2, -0.4], [1, -0.24]] },
     tail: { ms: 420, tailPitch: [[0, 0], [0.3, 0.3], [0.62, -0.14], [1, 0]], spread: [[0, 0.04], [0.3, 0.14], [1, 0.04]] },
@@ -206,7 +207,7 @@
       nextGlance -= dt; nextFidget -= dt; nextBlink -= dt;
       if (nextGlance < 0) {             // heads of birds move in jumps, and hold still between
         const wide = rnd() < 0.3; nextGlance = rnd() < 0.25 ? between(0.12, 0.3) : between(0.5, 2.6) * calm;
-        glance = { yaw: (wide ? between(0.5, 1.05) : between(0, 0.45)) * (rnd() < 0.5 ? -1 : 1), roll: rnd() < 0.35 ? between(-0.34, 0.34) : between(-0.06, 0.06), gaze: rnd() < 0.22 ? between(0.15, 0.6) : between(-0.42, -0.1) };
+        glance = { yaw: (wide ? between(0.45, 0.85) : between(0, 0.4)) * (rnd() < 0.5 ? -1 : 1), roll: rnd() < 0.35 ? between(-0.34, 0.34) : between(-0.06, 0.06), gaze: rnd() < 0.22 ? between(0.15, 0.6) : between(-0.42, -0.1) };
         if (rnd() < 0.35) nextBlink = min(nextBlink, 0.02);
       }
       if (nextFidget < 0 && (loot || calling || (job && job.keep))) nextFidget = between(3, 8) * calm;
@@ -222,12 +223,14 @@
       T.yaw = face * SIDE;
       if (idle) fidget(dt);
       const g = look && point(look);
-      if (g) lookTo(g); else if (idle && !(job && job.keep)) { T.neckYaw = glance.yaw; T.neckRoll = glance.roll; T.gaze = glance.gaze; }
+      if (g) lookTo(g); else if (!(job && job.keep)) { T.neckYaw = glance.yaw; T.neckRoll = glance.roll; T.gaze = glance.gaze; }
       if (loot) { T.jaw = JAW_HOLD; T.pitch = -0.66; }
       if (job && job.keep) { T.pitch = -0.42; T.gaze = 0.18; T.crouch = 0.25; T.jaw = JAW_HOLD; T.neckYaw = T.neckRoll = 0; }
       if (step) { T.crouch = 0.2; T.spread = 0.16; }
       runAct(dt);
       if (loot && T.jaw < JAW_HOLD) T.jaw = JAW_HOLD;
+      // To look further down than her neck likes, she tips her whole body
+      const over = T.gaze - T.pitch - NECK_EASY; if (over > 0) T.pitch += over * 0.8;
     }
     function lookTo(g) {
       const b = where().bill, dx = (g.x - b.x) / size, dy = (g.y - b.y) / size, ahead = dx * face;
@@ -273,7 +276,7 @@
       P.fold = clamp(x('fold') + amp * 0.30 * up, 0, 1); P.sweep = amp * (0.16 * down - 0.1 * up);
       P.tailSpread = clamp(x('spread'), 0, 1); P.tailPitch = x('tailPitch') + amp * 0.07 * cos(ph - 1); P.tailYaw = x('tailYaw'); P.tailBend = x('tailBend') - amp * 0.05 * cos(ph - 1.9);
       // her head keeps its line while her body tips under it
-      P.neckPitch = clamp(x('gaze') - x('pitch'), -0.6, 1.5); P.neckYaw = x('neckYaw'); P.neckRoll = x('neckRoll'); P.reach = x('reach'); P.jaw = max(0, x('jaw')); P.puff = max(0, x('puff')); P.ruffle = max(0, x('ruffle')); P.blink = clamp(x('blink'), 0, 1); P.t = time;
+      P.neckPitch = clamp(x('gaze') - x('pitch'), -0.6, 1.25); P.neckYaw = x('neckYaw'); P.neckRoll = x('neckRoll'); P.reach = x('reach'); P.jaw = max(0, x('jaw')); P.puff = max(0, x('puff')); P.ruffle = max(0, x('ruffle')); P.blink = clamp(x('blink'), 0, 1); P.t = time;
     }
 
     /* ---------- the clock ---------- */
@@ -517,6 +520,8 @@
       where, position: () => where().bill,
       get carrying() { return loot ? loot.node : null; }, get mode() { return mode; }, get size() { return size; },
       stats: () => ({ drawn, frameMs: avg, pixelRatio: pr, feathers: body.feathers, triangles: R.info.render.triangles }),
+      // For tests: turn her head at once, { yaw, roll, gaze }
+      glance(g) { glance = { ...glance, ...g }; nextGlance = 2; wakeUp(); },
       // For tests: move the clock on by hand and draw
       step(seconds) { for (let t = seconds; t > 1e-6; t -= 1 / 120) advance(min(t, 1 / 120)); draw(); return where(); },
       stop() { clearTimeout(nap); nap = 0; if (raf) global.cancelAnimationFrame(raf); raf = 0; shown = false; },
@@ -524,7 +529,7 @@
     };
     return api;
   }
-  const PECK_REACH = 0.2, PECK_DROP = 0.057;   // where a full peck puts her bill, from her feet, in lengths
+  const PECK_REACH = 0.22, PECK_DROP = 0.044;   // where a full peck puts her bill, from her feet, in lengths
 
   global.Magpie3D = { create, supported, spring, chase, curve, EVENTS: ['takeoff', 'beat', 'land', 'grab', 'letgo', 'peck', 'swallow', 'hop', 'step', 'rouse', 'wipe', 'preen', 'startle', 'rummage', 'call'] };
 })(typeof window !== 'undefined' ? window : globalThis);
