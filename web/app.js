@@ -183,6 +183,15 @@
     if (note) showToast(note);
   };
 
+  // "Edit" on something she is carrying: it is in the nest by now, so open it for another cut
+  window.MagpieRecut = async function (id) {
+    await welcomeHaul();
+    const find = state.finds.find((f) => f.id === id) || await MagpieStore.getFind(id);
+    if (!find) return;
+    if (!state.finds.includes(find)) state.finds.push(find);
+    openStudio('bench', find.kind, find);
+  };
+
   function formatRelativeSync(ts) {
     if (!ts) return 'Not backed up yet';
     const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -1403,7 +1412,7 @@
     updateReticlePosition(false);
 
     if (recutFind && recutFind.originalDataUrl) {
-      loadDataUrlIntoStudio(recutFind.originalDataUrl, true);
+      loadDataUrlIntoStudio(recutFind.originalDataUrl, true, recutFind.cutDataUrl);
       return;
     }
     if (initialSource === 'bench') {
@@ -1496,16 +1505,35 @@
     if (state.studioMode === 'color') sampleColorAtReticle();
   }
 
-  function loadDataUrlIntoStudio(dataUrl, autoSnatch = false) {
+  // cutDataUrl = where the magpie cut it out herself, to start from
+  function loadDataUrlIntoStudio(dataUrl, autoSnatch = false, cutDataUrl = '') {
     const img = new Image();
     img.onload = () => {
       stopCamera();
       state.hasUserTap = false;
       state.targetLoop = null;
       setStudioSourceCanvas(img);
-      if (autoSnatch) runSnatch();
+      if (cutDataUrl) startFromCut(cutDataUrl);
+      else if (autoSnatch) runSnatch();
     };
     img.src = dataUrl;
+  }
+
+  function startFromCut(cutDataUrl) {
+    const cut = new Image();
+    cut.onload = () => {
+      const { width: w, height: h } = state.sourceImageData;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(cut, 0, 0, w, h);
+      const { data } = ctx.getImageData(0, 0, w, h);
+      state.workMask = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) if (data[i * 4 + 3] >= 128) state.workMask[i] = 255;
+      openRefineStep('Her cut. Tap to add or remove a part.');
+    };
+    cut.onerror = () => runSnatch();
+    cut.src = cutDataUrl;
   }
 
   function updateReticlePosition(pulse = true) {
@@ -1560,8 +1588,9 @@
         palette: [{ hex, r, g, b, ...lab, weight: 1 }],
         stickerDataUrl: '', originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
+      const recutId = state.recuttingFindId;
       closeStudio();
-      await stashFind(payload);
+      await stashFind(payload, recutId);
       return;
     }
 
@@ -1572,8 +1601,9 @@
         kind: 'picture', title: 'Photo print', palette,
         stickerDataUrl: printUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
       };
+      const recutId = state.recuttingFindId;
       closeStudio();
-      await stashFind(payload);
+      await stashFind(payload, recutId);
       return;
     }
 
@@ -1692,16 +1722,20 @@
       title: fontName || (state.studioMode === 'stamp' ? 'Stamp' : state.studioMode === 'font' ? 'Font scrap' : 'Shiny find'),
       palette, stickerDataUrl, originalDataUrl: state.sourceCanvas.toDataURL('image/jpeg', 0.72)
     };
+    const recutId = state.recuttingFindId;
     closeStudio();
-    await stashFind(payload);
+    await stashFind(payload, recutId);
   }
 
-  async function stashFind(payload) {
-    if (state.recuttingFindId) {
-      const existing = state.finds.find((f) => f.id === state.recuttingFindId);
+  // recutId = the find this is a new cut of, which keeps its place, title and note
+  async function stashFind(payload, recutId = null) {
+    if (recutId) {
+      const existing = state.finds.find((f) => f.id === recutId);
       if (existing) {
-        Object.assign(existing, payload, { updatedAt: Date.now() });
+        const { title, note } = existing;
+        Object.assign(existing, payload, { title: title || payload.title, note: note || payload.note, updatedAt: Date.now() });
         delete existing.look;
+        delete existing.cutDataUrl;
         await MagpieStore.saveFind(existing);
         queueCloudBackup();
         await carryToNest(existing, () => showToast('Stashed.'));

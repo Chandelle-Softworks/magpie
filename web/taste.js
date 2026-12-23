@@ -2,7 +2,8 @@
 //
 // She starts out liking whatever shines. Every lesson (a find kept, flung out, or dropped when
 // told) is remembered as what the thing looked like and whether it was wanted. Something new is
-// judged by its shine and by the lessons about things like it. Lessons stand on their own, so two
+// judged by its shine and by the lessons about things like it, but shiny and iridescent things
+// always come first. Lessons stand on their own, so two
 // phones' lessons can simply be added together.
 //
 // A look is { s, v }: s = how shiny, v = what it is a picture of (512 numbers from brain.js).
@@ -19,7 +20,9 @@
   const FULL_FOR = 24 * 60 * 60 * 1000;  // and she is hungry again after a day regardless
   const PICKY = 1.5;           // how shiny (s) a thing must be before she wants it, with no lessons
   const SHINE_PULL = 0.5;      // how sharply wanting rises with shine
-  const SHINE_MAX = 2.5;       // nothing is so shiny that she cannot be talked out of it
+  const DULL_MAX = 2.5;        // nothing is so dull that she cannot learn to like it
+  const SHINE_MAX = 5;         // but whatever she is told, she stays a magpie:
+  const TALKED_DOWN = 3;       // lessons take this much off at most, so she always goes for the shiniest things
   const ALIKE = 0.15;          // how close two looks must be for a lesson on one to count for the other
   const HOLD_BACK = 0.05;      // how hard a taste is to shift: higher needs more lessons
 
@@ -142,7 +145,7 @@
   }
 
   const sigmoid = (v) => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, v))));
-  const instinct = (look) => Math.max(-SHINE_MAX, Math.min(SHINE_MAX, SHINE_PULL * (look.s - PICKY)));
+  const instinct = (look) => Math.max(-DULL_MAX, Math.min(SHINE_MAX, SHINE_PULL * (look.s - PICKY)));
 
   function alike(a, b) {
     let dot = 0;
@@ -180,9 +183,9 @@
     return (look) => {
       if (!look) return 0;
       const x = unpack(look);
-      let want = instinct(x);
-      for (let i = 0; i < n; i++) if (Math.abs(pull[i]) > 1e-4) want += pull[i] * alike(x.v, lessons[i].v);
-      return sigmoid(want);
+      let told = 0;
+      for (let i = 0; i < n; i++) if (Math.abs(pull[i]) > 1e-4) told += pull[i] * alike(x.v, lessons[i].v);
+      return sigmoid(instinct(x) + Math.max(-TALKED_DOWN, told));
     };
   }
 

@@ -70,6 +70,18 @@ test('tapped with food on the screen, she eats when hungry and steals when fed',
   assert.equal(await her.choose(salad, { hungry: true, want }), null, 'only when tapped');
 });
 
+test('pointed at, she takes what is under your finger, shiny or not', async () => {
+  const two = eyesOn(screen([{ y: 150, h: 500 }, { y: 800, h: 500, gold: false }]));
+  const near = (v, to) => Math.abs(v - to) < 0.03;
+  for (const y of [400 / H, 1050 / H]) {
+    const pick = await her.aim(two, { x: 0.52, y: y + 0.01 }, { want });
+    assert.ok(near(pick.thing.x + pick.thing.w / 2, 0.5) && near(pick.thing.y + pick.thing.h / 2, y), 'the disc under the finger');
+  }
+  const salad = eyesOn(screen([{ y: 400, h: 500, salad: true }]));
+  assert.ok((await her.aim(salad, { x: 0.5, y: 650 / H }, { hungry: true, want })).eat, 'hungry, she eats what you point at');
+  assert.ok((await her.aim(salad, { x: 0.5, y: 650 / H }, { want })).thing, 'fed, she carries it off');
+});
+
 const oneGold = eyesOn(screen([{ y: 300, h: 500 }]));
 
 test('photos are found on a feed, and text is not taken for one', () => {

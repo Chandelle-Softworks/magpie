@@ -47,6 +47,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -56,8 +57,8 @@ import java.nio.ByteBuffer;
 import java.util.Locale;
 
 /**
- * The magpie perched over other apps. Tap her and she grabs the shiniest thing on the screen; tap her
- * while she is carrying something and she drops it. Left alone she watches what scrolls by and swoops
+ * The magpie perched over other apps. Tap her, then tap what you want, or wait and she grabs the
+ * shiniest thing on the screen; tap her while she is carrying something to keep, drop, swap or edit it. Left alone she watches what scrolls by and swoops
  * when she sees something she wants.
  *
  * This class has the wings: her window, her flights, and the picture of the screen. What to take is
@@ -77,12 +78,16 @@ public class PerchService extends Service {
     private static final long MOVING_LOOK_MS = 900;
     /** Long enough for a frame without her in it. */
     private static final long BLINK_MS = 180;
-    /** A look that takes longer than this is not coming back. */
-    private static final long LOST_MS = 45000;
+    /** Without a thought for this long, she is not coming back from a look or from waking up. */
+    private static final long LOST_MS = 25000;
+    /** After a tap on her, how long you have to point at what you want before she chooses. */
+    private static final long AIM_MS = 4000;
+    /** How long she waits to hear what to do with the thing in her beak. Then she keeps it. */
+    private static final long CHOICE_MS = 8000;
     /** No picture of the screen after this long, and she tries another way of looking. */
     private static final long DARK_MS = 1200;
     private static final long BUBBLE_MS = 5000;
-    private static final int CAPTURE_SHORT_SIDE = 720;
+    private static final int CAPTURE_SHORT_SIDE = 1080;
     private static final int THUMB_W = 24, THUMB_H = 48;
     /** Average change in brightness (0 to 255) of the small picture that counts as something new. */
     private static final float CHANGED = 5f;
@@ -126,7 +131,15 @@ public class PerchService extends Service {
     private int retries;
     private volatile TextView bubble;
     private ValueAnimator pondering;
-    private boolean askNext;              // tapped while she was looking around for herself
+    private int turn;                     // which look this is; answers to an older one are ignored
+    private View aiming;                  // over the whole screen while you may point at something
+    private boolean pointed;              // you pointed at something
+    private boolean swapping;             // only what you point at will do
+    private JSONObject ownPick;           // what she would take herself, while you may still point
+    private View choices;                 // keep, drop, swap or edit
+    private boolean askAtHome;            // tapped on her way home: ask when she gets there
+    private boolean editing;              // it goes in the nest, and then on to the table
+    private int wakeUps;                  // how often she had to start over
     private boolean leaving;
 
     // The capture thread's own
@@ -167,6 +180,7 @@ public class PerchService extends Service {
         if (s == null) return;
         s.main.post(() -> {
             s.nestOpen = open;
+            if (open) s.stopAiming();
             if (open && s.carrying) s.keep();
             s.show();
         });
@@ -241,6 +255,8 @@ public class PerchService extends Service {
         captureThread.quitSafely();
         if (pondering != null) pondering.cancel();
         if (bubble != null) windows.removeView(bubble);
+        if (aiming != null) windows.removeView(aiming);
+        if (choices != null) windows.removeView(choices);
         if (homeSpot != null) windows.removeView(homeSpot);
         if (bird != null) windows.removeView(bird);
         if (hanging != null) windows.removeView(hanging);
@@ -257,6 +273,7 @@ public class PerchService extends Service {
     /** Whatever she has in her beak goes in the nest first; nobody told her to drop it. */
     private void goHome() {
         if (leaving) return;
+        stopAiming();
         leaving = true;
         if (!carrying) {
             stopSelf();
@@ -275,7 +292,7 @@ public class PerchService extends Service {
                 .setContentTitle(!seeing ? "Your magpie is dozing" : hungry ? "Your magpie is hungry" : "Your magpie is out")
                 .setContentText(!seeing ? "Tap her to wake her up."
                         : hungry ? "Find some food on the screen and tap her. She won’t learn until she eats."
-                        : "Tap her to grab something shiny. Tap again to make her drop it.")
+                        : "Tap her, then tap what you want. Or let her pick.")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setShowWhen(false)
@@ -354,6 +371,16 @@ public class PerchService extends Service {
         windows.addView(bird, birdAt);
         show();
 
+        wake();
+        tellNest("She’s out. Open another app and there she is.");
+    }
+
+    /** Opens the page she thinks in. */
+    private void wake() {
+        ready = false;
+        waking = "opening";
+        main.removeCallbacks(lost);
+        main.postDelayed(lost, LOST_MS);
         mind = new WebView(this);
         WebSettings s = mind.getSettings();
         s.setJavaScriptEnabled(true);
@@ -375,15 +402,40 @@ public class PerchService extends Service {
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 Log.w("Magpie", "Her page is gone");
-                stopSelf();
+                if (view == mind) startOver();
                 return true;
             }
         });
         mind.loadUrl("file:///android_asset/www/perch.html");
-        tellNest("She’s out. Open another app and there she is.");
     }
 
-    private void think(String call) { mind.evaluateJavascript("window.MagpiePerch && MagpiePerch." + call + ";", null); }
+    /** A new page in place of one that has died or stopped answering. */
+    private void startOver() {
+        if (leaving || live != this) return;
+        stopAiming();
+        turn++;
+        looking = false;
+        ponder(false);
+        if (carrying) { // the page had it, and the page is gone
+            carrying = false;
+            main.removeCallbacks(keepIt);
+            closeChoices();
+            bird.loot = null;
+            if (hanging != null) letFall(hanging);
+            hanging = null;
+        }
+        WebView old = mind;
+        mind = null;
+        old.destroy();
+        if (++wakeUps > 3) {
+            say("She keeps nodding off (" + waking + "). Call her home and send her out again.");
+            stopSelf();
+            return;
+        }
+        wake();
+    }
+
+    private void think(String call) { if (mind != null) mind.evaluateJavascript("window.MagpiePerch && MagpiePerch." + call + ";", null); }
 
     private void measureScreen() {
         Point p = new Point();
@@ -538,7 +590,9 @@ public class PerchService extends Service {
 
     private void tapped() {
         if (carrying) {
-            drop();
+            if (choices != null) drop(); // tapped twice: she drops it, whatever else was on offer
+            else if (flying) askAtHome = true;
+            else offerChoices();
         } else if (!seeing) {
             startActivity(new Intent(this, PerchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } else if (!ready) {
@@ -547,11 +601,10 @@ public class PerchService extends Service {
         } else if (!sharedInView) {
             say("She can only see the app you shared with her. Pick the entire screen to take her everywhere.");
             startActivity(new Intent(this, PerchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } else if (looking) {
-            askNext = !lookedAsked;
-            ponder(true);
-        } else if (!flying) {
+        } else if (!flying && !(looking && lookedAsked)) {
             retries = 0;
+            looking = false; // whatever she was looking at for herself can wait
+            swapping = false;
             look(true);
         }
     }
@@ -581,24 +634,20 @@ public class PerchService extends Service {
     // ---- Looking ----
 
     private final Runnable lost = () -> {
-        if (!looking) return;
-        Log.w("Magpie", "She never came back from looking");
-        looking = false;
-        ready = false;
-        waking = "again";
-        ponder(false);
-        shake();
-        if (lookedAsked) say("She lost her train of thought. Give her a moment, then tap again.");
-        mind.reload();
+        if (ready && !looking) return;
+        Log.w("Magpie", "She stopped answering, " + (ready ? "looking" : waking));
+        if (ready && lookedAsked) say("She lost her train of thought. Give her a moment, then tap again.");
+        // A page that hangs takes the process it runs in along. The nest runs in it too, and starts over like she does.
+        if (Build.VERSION.SDK_INT >= 29 && mind.getWebViewRenderProcess() != null && mind.getWebViewRenderProcess().terminate()) return;
+        startOver();
     };
 
     private void look(boolean asked) {
         if (looking || !ready || !seeing) return;
         looking = true;
-        main.removeCallbacks(lost);
-        main.postDelayed(lost, LOST_MS);
+        turn++;
+        pointed = false;
         lookedAsked = asked;
-        askNext = false;
         if (!asked) {
             birdBox = String.format(Locale.US, "{\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f}",
                     birdAt.x / (float) screenW, birdAt.y / (float) screenH,
@@ -614,7 +663,7 @@ public class PerchService extends Service {
             takeFrame();
             main.post(() -> {
                 show();
-                if (looking) ponder(true);
+                if (looking) startAiming();
             });
         }, BLINK_MS);
     }
@@ -638,7 +687,85 @@ public class PerchService extends Service {
         frame = copy;
         frameW = w;
         frameH = h;
-        main.post(() -> think("look(" + lookedAsked + ")"));
+        main.post(() -> {
+            if (!looking || lookedAsked && swapping) return;
+            main.removeCallbacks(lost);
+            main.postDelayed(lost, LOST_MS);
+            think("look(" + lookedAsked + "," + turn + ")");
+        });
+    }
+
+    // ---- Pointing ----
+
+    /**
+     * She has seen the screen and is thinking about it. Meanwhile you may point at what you want. Tap her
+     * again, swipe or wait, and she takes her own pick.
+     */
+    private void startAiming() {
+        ownPick = null;
+        aiming = new View(this);
+        aiming.setBackgroundColor(0x38000000);
+        aiming.setContentDescription("Tap what you want");
+        aiming.setOnTouchListener(new View.OnTouchListener() {
+            private final int slop = ViewConfiguration.get(PerchService.this).getScaledTouchSlop();
+            private float downX, downY;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    boolean slid = Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > 2 * slop;
+                    if (slid || Math.hypot(downX - x, downY - y) < 40 * dp) herOwnPick.run();
+                    else pointedAt(downX, downY);
+                }
+                return true;
+            }
+        });
+        windows.addView(aiming, overlay(screenW, screenH));
+        say(swapping ? "Tap what you want instead." : "Tap what you want, or let her pick.");
+        main.removeCallbacks(hush);
+        main.postDelayed(herOwnPick, swapping ? CHOICE_MS : AIM_MS);
+        if (!swapping) ponder(true);
+    }
+
+    private void pointedAt(float atX, float atY) {
+        closeAiming();
+        buzz();
+        turn++;
+        pointed = true;
+        ponder(true);
+        main.removeCallbacks(lost);
+        main.postDelayed(lost, LOST_MS);
+        think(String.format(Locale.US, "look(true,%d,{x:%.4f,y:%.4f})", turn, atX / screenW, atY / screenH));
+    }
+
+    private final Runnable herOwnPick = () -> {
+        closeAiming();
+        if (swapping) {
+            looking = false;
+            capture.post(this::queueGlance);
+        } else if (ownPick != null) {
+            saw(ownPick);
+        }
+    };
+
+    private void closeAiming() {
+        main.removeCallbacks(herOwnPick);
+        if (aiming == null) return;
+        windows.removeView(aiming);
+        aiming = null;
+        hush.run();
+    }
+
+    /** Something else came up: forget about this look. */
+    private void stopAiming() {
+        if (aiming == null) return;
+        closeAiming();
+        turn++;
+        looking = false;
+        ponder(false);
     }
 
     /** Android has not handed over any picture of the screen. Try the other ways of looking, then say so. */
@@ -659,36 +786,39 @@ public class PerchService extends Service {
                 + ", resized " + resizes + ", paused " + pauses + ")");
     }
 
-    private String excuse(JSONObject found) {
+    private String excuse(JSONObject found, boolean pointed) {
         switch (found.optString("nothing")) {
             case "blank": return "All she can see is a blank screen. Some apps hide themselves from her.";
             case "muddled": return "She got muddled: " + found.optString("why");
-            default: return "She can’t find anything here to carry off.";
+            default: return pointed ? "She can’t get hold of that." : "She can’t find anything here to carry off.";
         }
     }
 
-    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, learned, calm }, null, or { nothing: why } if you asked. */
+    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, null, or { nothing: why } if you asked. */
     private void saw(JSONObject found) {
         if (!looking) return; // she had been given up on
-        looking = false;
         main.removeCallbacks(lost);
+        wakeUps = 0;
+        if (aiming != null) { // you may still point at something else
+            ownPick = found;
+            ponder(false);
+            return;
+        }
+        looking = false;
         ponder(false);
         lookEnded = SystemClock.uptimeMillis();
         lookTook = lookEnded - lookBegan;
         Log.i("Magpie", "Looked for " + lookTook + " ms" + (found == null ? "" : found.has("nothing") ? ", nothing: " + found.optString("nothing") : ", took something"));
         if (nestOpen || dragging || leaving || !seeing) return;
-        if (found == null) {
-            if (askNext) look(true);
-            return;
-        }
+        if (found == null) return;
         if (found.has("nothing")) {
             shake();
-            say(excuse(found));
+            say(excuse(found, pointed));
             return;
         }
         try {
             if (found.has("eat")) {
-                eat(found.getJSONObject("eat"), found.optInt("learned"), found.optBoolean("calm"));
+                eat(found.getJSONObject("eat"), found.optBoolean("calm"));
                 return;
             }
             String url = found.getString("sticker");
@@ -716,18 +846,42 @@ public class PerchService extends Service {
         }
 
         @JavascriptInterface
-        public void saw(String json) {
+        public void saw(String json, int about) {
             JSONObject found = null;
             try {
                 if (!"null".equals(json)) found = new JSONObject(json);
             } catch (Exception ignored) {}
             JSONObject result = found;
-            main.post(() -> PerchService.this.saw(result));
+            main.post(() -> { if (about == turn) PerchService.this.saw(result); });
+        }
+
+        /** She is still at it. Slow is not lost. */
+        @JavascriptInterface
+        public void thinking() {
+            main.post(() -> {
+                if (ready && !looking) return;
+                main.removeCallbacks(lost);
+                main.postDelayed(lost, LOST_MS);
+            });
         }
 
         @JavascriptInterface
-        public void stashed() {
+        public void fed(int learned) {
             main.post(() -> {
+                say(learned > 0 ? "Yum. She thought over " + learned + (learned == 1 ? " thing" : " things") + " you told her."
+                        : "Yum. She’s listening.");
+                tellNest(null);
+            });
+        }
+
+        @JavascriptInterface
+        public void stashed(String id) {
+            main.post(() -> {
+                if (editing) {
+                    editing = false;
+                    startActivity(new Intent(PerchService.this, MainActivity.class).putExtra(MainActivity.EXTRA_EDIT, id)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                }
                 if (nestOpen) tellNest(null);
                 if (leaving) stopSelf();
             });
@@ -753,12 +907,16 @@ public class PerchService extends Service {
         }
 
         @JavascriptInterface
-        public void waking(String stage) { waking = stage; }
+        public void waking(String stage) {
+            waking = stage;
+            thinking();
+        }
 
         @JavascriptInterface
         public void ready() {
             main.post(() -> {
                 ready = true;
+                main.removeCallbacks(lost);
                 nod();
                 capture.post(PerchService.this::queueGlance);
             });
@@ -881,6 +1039,7 @@ public class PerchService extends Service {
     /** Android has stopped showing us the screen (the phone was locked, say). She waits to be woken. */
     private void doze() {
         if (carrying) keep();
+        stopAiming();
         closeEyes();
         show();
         refreshNote();
@@ -894,6 +1053,8 @@ public class PerchService extends Service {
         int w = screenW, h = screenH;
         measureScreen();
         if (w == screenW && h == screenH) return;
+        stopAiming();
+        if (choices != null) keep();
         if (Build.VERSION.SDK_INT < 34) resizeEyes(screenW, screenH); // later ones say so themselves
         if (flight != null) flight.end();
         settle();
@@ -1031,16 +1192,13 @@ public class PerchService extends Service {
     }
 
     /** Down to the food, a few good pecks, and back to her perch. */
-    private void eat(JSONObject food, int learned, boolean calm) throws Exception {
+    private void eat(JSONObject food, boolean calm) throws Exception {
         float foodX = (float) (food.getDouble("x") + food.getDouble("w") / 2) * screenW;
         float foodY = (float) (food.getDouble("y") + food.getDouble("h") / 2) * screenH;
-        String thanks = learned > 0 ? "Yum. She thought over " + learned + (learned == 1 ? " thing" : " things") + " you told her."
-                : "Yum. She’s listening.";
         if (flight != null) flight.end();
         if (calm) {
             buzz();
-            say(thanks);
-            tellNest(null);
+            think("ate()");
             return;
         }
         float startX = x, startY = y;
@@ -1068,8 +1226,7 @@ public class PerchService extends Service {
                 flying = false;
                 settle();
                 place();
-                say(thanks);
-                tellNest(null);
+                think("ate()");
                 capture.post(this::queueGlance);
             });
         }));
@@ -1085,7 +1242,64 @@ public class PerchService extends Service {
     /** Home, with the thing in her beak: the moment to tell her to drop it. */
     private void showOff() {
         hang(bird.loot, BirdView.LOOT);
-        main.postDelayed(keepIt, SHOW_OFF_MS);
+        if (askAtHome) offerChoices();
+        else main.postDelayed(keepIt, SHOW_OFF_MS);
+    }
+
+    /** Keep it, drop it, swap it for something else, or edit how it was cut out. */
+    private void offerChoices() {
+        askAtHome = false;
+        hush.run();
+        main.removeCallbacks(keepIt);
+        main.postDelayed(keepIt, CHOICE_MS);
+        LinearLayout row = new LinearLayout(this);
+        GradientDrawable paper = new GradientDrawable();
+        paper.setColor(0xFFF8F1E0);
+        paper.setCornerRadius(22 * dp);
+        row.setBackground(paper);
+        int pad = Math.round(6 * dp);
+        row.setPadding(pad, 0, pad, 0);
+        choice(row, "Keep", this::keep);
+        choice(row, "Drop", this::drop);
+        choice(row, "Swap", this::swap);
+        choice(row, "Edit", () -> {
+            editing = true;
+            keep();
+        });
+        row.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int w = row.getMeasuredWidth(), h = row.getMeasuredHeight();
+        WindowManager.LayoutParams p = overlay(w, h);
+        // Under her, clear of the thing hanging from her beak
+        p.x = Math.round(Math.max(8 * dp, Math.min(screenW - w - 8 * dp, x - w / 2f)));
+        p.y = Math.round(y + 48 * dp + h > screenH ? y - 60 * dp - h : y + 48 * dp);
+        choices = row;
+        windows.addView(row, p);
+    }
+
+    private void choice(LinearLayout row, String name, Runnable then) {
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextSize(15);
+        t.setTextColor(0xFF0D1526);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(Math.round(48 * dp));
+        t.setPadding(Math.round(13 * dp), 0, Math.round(13 * dp), 0);
+        t.setOnClickListener(v -> then.run());
+        row.addView(t);
+    }
+
+    private void closeChoices() {
+        askAtHome = false;
+        if (choices != null) windows.removeView(choices);
+        choices = null;
+    }
+
+    /** She lets go of this one and waits for you to point at another. */
+    private void swap() {
+        letGo("swapped()");
+        swapping = true;
+        retries = 0;
+        look(true);
     }
 
     private final Runnable keepIt = this::keep;
@@ -1093,6 +1307,7 @@ public class PerchService extends Service {
     private void keep() {
         if (!carrying) return;
         main.removeCallbacks(keepIt);
+        closeChoices();
         carrying = false;
         think("kept()");
         capture.post(this::queueGlance);
@@ -1110,14 +1325,17 @@ public class PerchService extends Service {
     }
 
     /** Told to drop it. She always does. */
-    private void drop() {
+    private void drop() { letGo("dropped()"); }
+
+    private void letGo(String how) {
         main.removeCallbacks(keepIt);
+        closeChoices();
         carrying = false;
         buzz();
         if (hanging == null) hang(bird.loot, bird.lootSize); // still on her way home
         letFall(hanging);
         hanging = null;
-        think("dropped()");
+        think(how);
         capture.post(this::queueGlance);
     }
 
