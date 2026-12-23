@@ -44,18 +44,5 @@
     return { points, duration: t, spin: Math.max(-540, Math.min(540, ux * 260 || 120)) };
   }
 
-  // Quadratic curve from one point to another, bent through a control point
-  function arc(from, bend, to, steps = 20) {
-    const points = [];
-    for (let i = 0; i <= steps; i++) {
-      const k = i / steps, j = 1 - k;
-      points.push({
-        x: j * j * from.x + 2 * j * k * bend.x + k * k * to.x,
-        y: j * j * from.y + 2 * j * k * bend.y + k * k * to.y
-      });
-    }
-    return points;
-  }
-
-  global.MagpieFlight = { releaseVelocity, clearsRim, throwPath, arc };
+  global.MagpieFlight = { releaseVelocity, clearsRim, throwPath };
 })(typeof window !== 'undefined' ? window : globalThis);

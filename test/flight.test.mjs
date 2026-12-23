@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 const read = (name) => readFileSync(new URL('../web/' + name, import.meta.url)).toString();
 const window = {};
 runInNewContext(read('flight.js'), { window });
-const { releaseVelocity, clearsRim, throwPath, arc } = window.MagpieFlight;
+const { releaseVelocity, clearsRim, throwPath } = window.MagpieFlight;
 
 // A straight slide at a steady speed, sampled every 10 ms
 const slide = (vx, vy, ms) => Array.from({ length: ms / 10 + 1 }, (_, i) => ({ t: i * 10, x: 200 + vx * i * 10, y: 300 + vy * i * 10 }));
@@ -40,13 +40,6 @@ test('a thrown find always ends off the screen, even thrown gently or straight u
     const end = points.at(-1);
     assert.ok(end.x < -120 || end.x > 520 || end.y > 820 || end.y < -120, JSON.stringify(end));
   }
-});
-
-test('the arc starts and ends where it is told', () => {
-  const pts = arc({ x: 0, y: 0 }, { x: 50, y: -80 }, { x: 100, y: 20 });
-  assert.deepEqual({ ...pts[0] }, { x: 0, y: 0 });
-  assert.deepEqual({ ...pts.at(-1) }, { x: 100, y: 20 });
-  assert.ok(Math.min(...pts.map((p) => p.y)) < 0);
 });
 
 test('every script the page loads is kept for offline use', () => {

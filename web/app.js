@@ -155,7 +155,7 @@
     state.finds = [...state.finds.filter((f) => f.id !== find.id), find];
     queueCloudBackup();
     state.layerIndex = 0;
-    await carryToNest(find, () => showToast('She’s hungry. She wants this back.'));
+    await carryToNest(find, () => showToast('She’s hungry. She wants this back.'), outside());
   }
 
   // What she brought in while she was out over other apps
@@ -282,11 +282,8 @@
   }
 
   // ---- Drop-off flight ----
-  const BIRD_WIDTH = 210;
-  const BIRD_HEIGHT = BIRD_WIDTH * 251 / 346;
-  // Beak tip from the middle of the swoop artwork, which faces left
-  const BEAK = { x: -0.43 * BIRD_WIDTH, y: 0.29 * BIRD_HEIGHT };
   const LOOT_SIZE = 88;
+  const CARRY_SCALE = 1.35; // she comes a little closer when she has a find in her beak
   const DROP_HEIGHT = 54;
 
   // A hidden page can pause animations, so never wait on one for longer than it should take
@@ -336,39 +333,48 @@
   }
 
   function roomiestCorner(el, thing) {
-    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el));
+    return MagpieWings.bestCorner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, $('nest-canvas').getBoundingClientRect(), reachOf(el), heldCorner(el));
   }
+
+  let hold = null;
+  const isHolding = (el) => Boolean(hold) && hold.el === el && wings.follows(hold.where);
+  const heldCorner = (el) => (isHolding(el) ? hold.corner : -1);
 
   // She takes hold of it by a corner and keeps hold wherever it goes
-  function takeHold(el, get, corner = roomiestCorner(el, get())) {
+  function takeHold(el, get, corner = roomiestCorner(el, get()), arrive = null) {
     finishFlight();
-    let flip = false;
-    const reach = reachOf(el);
-    wings.help(() => {
-      if (!el.isConnected || !el.offsetWidth) return null;
-      const thing = get(), middle = middleOf(el);
-      const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reach);
-      const pose = MagpieWings.pose(middle, grip, flip);
-      flip = pose.flip;
-      // Keeps right up with a piece she is bringing in
-      return { x: grip.x, y: grip.y, tilt: pose.tilt, flip, snug: performance.now() < (carriedUntil.get(el) || 0) };
-    });
+    if (!isHolding(el) || hold.corner !== corner) {
+      let flip = false;
+      const reach = reachOf(el);
+      hold = {
+        el, corner,
+        where() {
+          if (!el.isConnected || !el.offsetWidth) return null;
+          const thing = get(), middle = middleOf(el);
+          const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reach);
+          const pose = MagpieWings.pose(middle, grip, flip);
+          flip = pose.flip;
+          return { x: grip.x, y: grip.y, tilt: pose.tilt, flip };
+        }
+      };
+    }
+    wings.help(hold.where, { arrive });
   }
 
-  const carriedUntil = new WeakMap();
-
-  // She brings a nest piece in from wherever she is, already holding it the way she'll set it down
+  // She brings a nest piece in from wherever she is, already holding it the way she'll set it down.
+  // Returns the corner she has it by.
   function bringIn(el, get) {
-    if (state.reduceMotion) return;
-    const thing = get(), middle = middleOf(el), from = wings.position(), pose = el.style.transform;
-    const grip = MagpieWings.corner(middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, roomiestCorner(el, thing), reachOf(el));
+    const thing = get(), corner = roomiestCorner(el, thing);
+    if (state.reduceMotion) return corner;
+    const from = wings.position(), pose = el.style.transform;
+    const grip = MagpieWings.corner(middleOf(el), el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1, corner, reachOf(el));
     const dx = from.x - grip.x, dy = from.y - grip.y;
-    carriedUntil.set(el, performance.now() + 560);
     el.animate([
       { transform: `translate(${dx}px, ${dy}px) ${pose}`, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' },
       { transform: `translate(0, -12px) ${pose}`, offset: 0.82, easing: 'ease-in' },
       { transform: `translate(0, 0) ${pose}` }
     ], { duration: 540 });
+    return corner;
   }
 
   // Ends a flight early with everything where it belongs
@@ -376,17 +382,35 @@
     if (state.flight) state.flight.finish();
   }
 
-  // She carries a find in, drops it on its spot, then flies back to her perch.
+  // Where the last thing flung out went, for when she fetches it back
+  function outside() {
+    return state.wentOut || { x: window.innerWidth + 130, y: window.innerHeight * 0.4 };
+  }
+
+  // What she carries it as
+  function lootOf(find) {
+    if (find.kind === 'color') {
+      const chip = document.createElement('div');
+      chip.className = 'loot-chip';
+      const swatch = document.createElement('span');
+      swatch.style.background = find.hex || '#F4C430';
+      chip.appendChild(swatch);
+      return chip;
+    }
+    const img = document.createElement('img');
+    img.src = find.stickerDataUrl;
+    img.alt = '';
+    return img;
+  }
+
+  // She picks a find up at `from`, drops it on its spot, then goes home. New finds come up from the
+  // shutter button. Resolves when it drops.
   // The find is already saved, so closing the app mid-flight loses nothing.
-  async function carryToNest(find, onDrop) {
+  async function carryToNest(find, onDrop, from = middleOf($('btn-open-camera'))) {
     finishFlight();
     hideKnob();
-    wings.land();
     state.carryingId = find.id;
     render();
-    const watcher = $('nest-watcher');
-    const layer = $('flight-layer');
-    let flyer = null;
     let dropped = false;
 
     const drop = () => {
@@ -421,88 +445,39 @@
     if (!el) { drop(); return; }
     if (state.isGridView) el.scrollIntoView({ block: 'nearest' });
 
-    const flight = {
-      over: false,
-      finish() {
-        if (flight.over) return;
-        flight.over = true;
-        if (state.flight === flight) state.flight = null;
-        if (flyer) flyer.remove();
-        watcher.classList.remove('away');
-        drop();
-      }
+    let spot = middleOf(el);
+    const over = (up) => () => {
+      const now = findElement(find.id);
+      if (now && now.offsetWidth) spot = middleOf(now);
+      return { x: spot.x, y: spot.y - DROP_HEIGHT - LOOT_SIZE / 2 - up, scale: CARRY_SCALE };
     };
-    state.flight = flight;
 
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const spot = el.getBoundingClientRect();
-    const target = { x: spot.left + spot.width / 2, y: spot.top + spot.height / 2 };
-    const hover = { x: target.x - BEAK.x, y: target.y - DROP_HEIGHT - LOOT_SIZE / 2 - BEAK.y };
-    const start = { x: vw + BIRD_WIDTH, y: Math.min(vh * 0.8, hover.y + vh * 0.35) };
-
-    flyer = document.createElement('div');
-    flyer.className = 'flyer';
-    flyer.innerHTML = '<div class="flyer-turn"><img src="icons/magpie-swoop.svg" alt="" class="flyer-bird" /></div><div class="flyer-loot"></div>';
-    flyer.style.width = `${BIRD_WIDTH}px`;
-    flyer.style.height = `${BIRD_HEIGHT}px`;
-    const loot = flyer.querySelector('.flyer-loot');
-    loot.style.left = `${BIRD_WIDTH / 2 + BEAK.x}px`;
-    loot.style.top = `${BIRD_HEIGHT / 2 + BEAK.y}px`;
-    if (find.kind === 'color') {
-      const chip = document.createElement('div');
-      chip.className = 'flyer-chip';
-      const swatch = document.createElement('span');
-      swatch.style.background = find.hex || '#F4C430';
-      chip.appendChild(swatch);
-      loot.appendChild(chip);
-    } else {
-      const img = document.createElement('img');
-      img.src = find.stickerDataUrl;
-      img.alt = '';
-      loot.appendChild(img);
-    }
-    watcher.classList.remove('landed', 'poked');
-    watcher.classList.add('away');
-    layer.appendChild(flyer);
-
-    const fly = (points, pose, timing) => played(flyer.animate(points.map((p, i) => {
-      const { scale = 1, tilt = 0 } = pose(i / (points.length - 1));
-      return { transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) rotate(${tilt}deg) scale(${scale})` };
-    }), { fill: 'forwards', ...timing }), timing.duration);
-
-    // In, with the find swinging from her beak
-    await fly(
-      MagpieFlight.arc(start, { x: (start.x + hover.x) / 2, y: hover.y - 40 }, hover),
-      (k) => ({ scale: 0.8 + 0.2 * k, tilt: 14 * (1 - k) }),
-      { duration: 820, easing: 'cubic-bezier(0.3, 0.1, 0.3, 1)' }
-    );
-    if (flight.over) return;
-
-    // Let go, lift a little with the weight gone, and turn for home
-    loot.remove();
-    drop();
-    const rise = { x: hover.x + 6, y: hover.y - 22 };
-    flyer.querySelector('.flyer-turn').animate(
-      [{ transform: 'scaleX(1)' }, { transform: 'scaleX(-1)' }],
-      { duration: 200, delay: 170, fill: 'forwards', easing: 'ease-in-out' }
-    );
-    await fly([hover, rise], () => ({}), { duration: 370, easing: 'ease-out' });
-    if (flight.over) return;
-
-    // Back to her perch, or off the top corner when the perch isn't showing
-    const perch = watcher.getBoundingClientRect();
-    const home = perch.width
-      ? { x: perch.left + perch.width / 2, y: perch.top + perch.height / 2 }
-      : { x: vw + BIRD_WIDTH, y: -BIRD_HEIGHT };
-    const homeScale = perch.width ? perch.width / BIRD_WIDTH : 0.7;
-    await fly(
-      MagpieFlight.arc(rise, { x: (rise.x + home.x) / 2, y: Math.max(rise.y, home.y) + 30 }, home),
-      (k) => ({ scale: 1 + (homeScale - 1) * k, tilt: -12 * Math.sin(Math.PI * k) }),
-      { duration: 680, easing: 'cubic-bezier(0.45, 0, 0.3, 1)' }
-    );
-    if (flight.over) return;
-    flight.finish();
-    watcher.classList.add('landed');
+    await new Promise((resolve) => {
+      const flight = {
+        over: false,
+        finish() {
+          if (flight.over) return;
+          flight.over = true;
+          clearTimeout(flight.late);
+          if (state.flight === flight) state.flight = null;
+          wings.letGo();
+          drop();
+          // Up a little with the weight gone, then home, unless there is something else to do
+          wings.help(over(26), { linger: 200 });
+          resolve();
+        }
+      };
+      state.flight = flight;
+      // A hidden page draws no frames, and then she never gets there
+      flight.late = setTimeout(flight.finish, 3500);
+      wings.help(() => ({ ...from, scale: CARRY_SCALE }), {
+        near: 34,
+        arrive() {
+          wings.give(lootOf(find));
+          wings.help(over(0), { arrive: flight.finish });
+        }
+      });
+    });
   }
 
   function spawnLandingGlint(px, py) {
@@ -748,7 +723,7 @@
       if (state.held && state.held.el.isConnected) return;
       fingers.clear();
       thing = get();
-      hideKnob();
+      hideKnob(el);
       const rect = canvas.getBoundingClientRect();
       held = { x: (thing.x ?? 0.5) * rect.width, y: (thing.y ?? 0.5) * rect.height };
       moved = false;
@@ -812,6 +787,7 @@
       el.style.transform = restingPose(thing);
       if (moved) save(thing);
       if (moved || state.building) pick({ el, get, save });
+      if (!moved && !state.building) wings.home();
       if (!moved && tap && !cancelled) tap(thing, { el, get, save });
     };
     el.addEventListener('pointerup', (e) => finish(e, false));
@@ -845,20 +821,21 @@
     restKnob();
   }
 
-  function hideKnob() {
+  // `held` is what the finger just took, which she needn't let go of
+  function hideKnob(held = null) {
     clearTimeout(state.knobTimer);
     if (state.picked) state.picked.el.classList.remove('picked');
     state.picked = null;
     $('turn-knob').classList.add('hidden');
     $('turn-hint').classList.add('hidden');
-    wings.home();
+    if (!state.flight && !(held && isHolding(held))) wings.home();
     $('btn-piece-out').disabled = true;
   }
 
   // Outside building it goes away by itself, so it never sits on top of the finds
   function restKnob() {
     clearTimeout(state.knobTimer);
-    if (!state.building) state.knobTimer = setTimeout(hideKnob, 6000);
+    if (!state.building) state.knobTimer = setTimeout(() => hideKnob(), 6000);
   }
 
   function placeKnob() {
@@ -868,8 +845,8 @@
     const { el } = p, thing = p.get(), canvas = $('nest-canvas');
     const middle = { x: (thing.x ?? 0.5) * canvas.clientWidth, y: (thing.y ?? 0.5) * canvas.clientHeight };
     const shape = [middle, el.offsetWidth, el.offsetHeight, thing.angle ?? 0, thing.scale ?? 1];
-    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el));
-    if (p.corner !== corner) {
+    const corner = MagpieWings.bestCorner(...shape, { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight }, reachOf(el), heldCorner(el));
+    if (p.corner !== corner || !isHolding(el)) {
       p.corner = corner;
       takeHold(el, p.get, corner);
     }
@@ -1158,7 +1135,7 @@
       wings.help(() => {
         const a = -0.6 - ((performance.now() - began) / 620) * Math.PI * 2;
         return { x: box.left + box.width * (0.5 + 0.3 * Math.cos(a)), y: box.top + box.height * (0.5 + 0.28 * Math.sin(a)) };
-      }, 640);
+      }, { linger: 640 });
     }
 
     const now = Date.now();
@@ -1805,11 +1782,14 @@
       played(anim, duration).then(() => flung.remove());
       // She sees it off, then heads home
       const thrown = performance.now();
-      const clamp = (v, max) => Math.max(110, Math.min(max - 110, v));
+      const clamp = (v, max, rim) => Math.max(rim, Math.min(max - rim, v));
       wings.help(() => {
-        const p = points[Math.min(points.length - 1, Math.floor((performance.now() - thrown) / 40))];
-        return { x: clamp(p.x, window.innerWidth), y: clamp(p.y, window.innerHeight) };
-      }, 420);
+        const k = Math.min(1, (performance.now() - thrown) / duration) * (points.length - 1);
+        const a = points[Math.floor(k)], b = points[Math.ceil(k)], part = k % 1;
+        return { x: clamp(a.x + (b.x - a.x) * part, window.innerWidth, 110), y: clamp(a.y + (b.y - a.y) * part, window.innerHeight, 110) };
+      }, { linger: 420 });
+      const end = points[points.length - 1];
+      state.wentOut = { x: clamp(end.x, window.innerWidth, -130), y: clamp(end.y, window.innerHeight, -130) };
     }
   }
 
@@ -1819,19 +1799,25 @@
     tossOut(find, DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)], true);
   }
 
+  // Thrown out from its sheet: she flies over, takes it by a corner and slings it out
   async function discardFindWithAnimation(find) {
     closeInspector();
-    haptic('rummage');
-
-    const itemEl = $('nest-canvas').querySelector(`.nest-item[data-id="${find.id}"]`);
-    if (itemEl && !state.reduceMotion) {
-      itemEl.classList.add('discarding');
-    }
-
     const quip = DISCARD_QUIPS[Math.floor(Math.random() * DISCARD_QUIPS.length)];
-    await showBirdMoment(quip, 1550, find, 'discard');
-
-    await tossOut(find, 'Tossed out.');
+    const el = $('nest-canvas').querySelector(`.nest-item[data-id="${find.id}"]`);
+    if (!el || state.isGridView || state.reduceMotion) {
+      haptic('rummage');
+      await showBirdMoment(quip, 1550, find, 'discard');
+      await tossOut(find, 'Tossed out.');
+      return;
+    }
+    el.style.pointerEvents = 'none';
+    await new Promise((there) => {
+      takeHold(el, () => find, undefined, there);
+      setTimeout(there, 900);
+    });
+    if (!state.finds.includes(find)) return;
+    if (el.isConnected) throwOff(el, find, (find.x ?? 0.5) < 0.5 ? -0.9 : 0.9, -0.9);
+    await tossOut(find, quip);
   }
 
   function selectInspectorSwatch(sw, btnEl) {
@@ -2315,8 +2301,7 @@
         const el = $('nest-pieces').querySelector(`[data-id="${CSS.escape(act.pieces[act.pieces.length - 1].id)}"]`);
         if (el && !state.isGridView) {
           const get = () => nest.pieces.find((p) => p.id === el.dataset.id);
-          bringIn(el, get);
-          takeHold(el, get);
+          takeHold(el, get, bringIn(el, get));
           wings.home(700);
         }
       } else if (act.type === 'discard') {
@@ -2335,7 +2320,7 @@
         state.layerIndex = 0;
         showToast(restored.length > 1 ? `Brought ${restored.length} back.` : 'Brought it back.');
         // She fetches the last one herself; any others are simply back in place
-        if (here.length) await carryToNest(here[here.length - 1]);
+        if (here.length) await carryToNest(here[here.length - 1], null, outside());
         else render();
       }
     });
