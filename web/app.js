@@ -1827,9 +1827,15 @@
     state.finds = state.finds.filter((f) => f.id !== find.id);
     render();
     showToast(finds.length > 1 ? `${finds.length} tossed out.` : line, { type: 'discard', finds });
-    const heard = await teachMagpie(find, 'flung');
-    if (flung) await MagpieStore.addFlung(find);
-    await MagpieStore.deleteFind(find.id);
+    const removal = (async () => {
+      const heard = await teachMagpie(find, 'flung');
+      if (flung) await MagpieStore.addFlung(find);
+      await MagpieStore.deleteFind(find.id);
+      return heard;
+    })();
+    // A quick Undo waits for this, or the removal would land after the find was put back
+    state.removing = Promise.allSettled([state.removing, removal]);
+    const heard = await removal;
     queueCloudBackup();
     if (!heard && flung && tossUndoShowing() && state.lastUndoAction.finds === finds) $('toast-text').textContent = `${line} She’s too hungry to care.`;
   }
@@ -2388,6 +2394,7 @@
           wings.home(700);
         }
       } else if (act.type === 'discard') {
+        await state.removing;
         const now = Date.now();
         const restored = act.finds.map((f, i) => ({ ...f, updatedAt: now + i }));
         for (const f of restored) {
