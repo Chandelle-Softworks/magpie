@@ -8,11 +8,15 @@
   const SCREEN_WIDTH = 240;        // the whole screen, small: enough to see where the photos are
   const GLANCE_AREA = 156 * 156;   // each photo, at the size the live camera preview uses
   const CUT_AREA = 520 * 520;      // the one she takes
+  const FOOD = 1;                  // a photo this much more like food than anything else is food
   const WANTED = 0.5;
   const MAX_CUT_OFF = 0.14;        // on her own she leaves things that run off their photo
   const SAME_PHOTO = 0.9;          // looks this close are the same photo, even half scrolled away
   const SURE = 0.8;                // on her own, a thing she wants this much ends the search
   const PHOTOS_AT_ONCE = 2;
+  const CLOSER = 2.6;              // searching a photo closely, a first piece is this much smaller than it
+  const CLOSEST = 1.8;             // and a second piece this much smaller again
+  const PATIENCE_MS = 9000;        // on a slow phone she stops there
   const SAME_THING = 0.6;          // overlap between the quick cutout and the sharp one
   const SURE_SAME = 0.85;
   const SEEN_MAX = 400;
@@ -52,28 +56,32 @@
   // eyes.whole(width) gives the whole screen; eyes.part(box, w, h) gives a piece of it at w by h
   // (boxes are shares of the screen). bird = where she sits, so she does not steal herself.
   // asked = you tapped her: then she takes the best there is, wanted or not, seen before or not.
-  async function choose(eyes, { bird = null, asked = false, want, seen = [], now = Date.now() }) {
+  // Asked with food on the screen, she eats: { eat: box }. Hungry, that comes before anything shiny.
+  async function choose(eyes, { bird = null, asked = false, hungry = false, want, seen = [], now = Date.now() }) {
     // On her own she takes one thing from a photo, and does not come back to that photo or that thing
     const old = asked ? [] : seen.filter((s) => !s.until || s.until > now);
     const small = eyes.whole(SCREEN_WIDTH);
     const ignore = bird ? [{ x: bird.x * small.width, y: bird.y * small.height, w: bird.w * small.width, h: bird.h * small.height }] : [];
 
     // First which photos have something she would want in them at all
-    let photos = [];
+    let photos = [], meal = null;
     for (const p of feed.findPanels(small, ignore)) {
       const box = { x: p.x / small.width, y: p.y / small.height, w: p.w / small.width, h: p.h / small.height };
       const [w, h] = fitArea(box.w * eyes.width, box.h * eyes.height, GLANCE_AREA);
       const img = eyes.part(box, w, h);
       const look = await lookAtPhoto(eyes, box, img), wanted = want(look);
+      const tasty = asked ? brain.tastiness(look.v) : 0;
+      if (tasty > (meal ? meal.tasty : FOOD)) meal = { eat: box, tasty };
       if (!asked && (wanted < WANTED || old.some((s) => s.photo && alike(s.photo, look.v) >= SAME_PHOTO))) continue;
       photos.push({ box, img, look, wanted });
     }
+    if (meal && hungry) return meal;
     photos.sort((a, b) => b.wanted - a.wanted);
     photos = photos.slice(0, PHOTOS_AT_ONCE);
 
     // Then what it is, exactly
     let best = null;
-    for (const { box, img, look: photoLook, wanted: photoWanted } of photos) {
+    const search = async ({ box, img, look: photoLook, wanted: photoWanted }) => {
       const w = img.width, h = img.height, tries = [];
       const first = cutter.segmentSubject(img);
       if (first.ok) tries.push({ whole: true, at: { x: first.cx, y: first.cy } });
@@ -105,10 +113,57 @@
         // Of two pieces she wants alike, the bigger one, and the one that is all there
         const score = wanted * (0.5 + 0.5 * photoWanted) * (1 - 0.6 * cut) * (1 - 0.6 * cutter.groundShare(img, seg.mask)) * (0.6 + 0.4 * Math.min(1, seg.coverage / 0.15));
         if (!best || score > best.score) best = { box, thing, look, photo: photoLook, print, score, wanted, whole, at, seg: { mask: seg.mask, w, h } };
-        if (!asked && wanted >= SURE && photoWanted >= SURE && cut === 0) return best;
+        if (!asked && wanted >= SURE && photoWanted >= SURE && cut === 0) return true;
+      }
+      return false;
+    };
+    for (const photo of photos) if (await search(photo)) return best;
+    if (meal && !(best && best.wanted >= WANTED)) return meal;
+    // Asked, she does not settle for a sleeve when there is a ring on the hand at the end of it
+    if (asked && !meal && photos.length && !(best && best.wanted >= SURE && photos.some((p) => p.wanted >= WANTED))) {
+      const close = await searchClosely(eyes, photos[0], want);
+      if (close) {
+        const whole = best;
+        best = null;
+        await search(close);
+        // What she cut out of a photo that is not shiny itself is a sleeve that caught the light
+        if (!best || best.wanted < WANTED / 2 || (whole && photos[0].wanted >= WANTED && whole.wanted > best.wanted)) best = whole;
       }
     }
     return best;
+  }
+
+  // Something small in a big photo, like a ring in a picture of two people: goes over the photo piece by
+  // piece, then again closer round the shiniest one. Returns that piece as if it were a photo, or null.
+  async function searchClosely(eyes, photo, want) {
+    const W = eyes.width, H = eyes.height, { box } = photo;
+    let side = Math.min(box.w * W, box.h * H) / CLOSER;
+    const inside = (v, from, size, part) => Math.max(from, Math.min(from + size - part, v));
+    const lookAt = async (x, y) => {
+      const b = { x: inside(x / W, box.x, box.w, side / W), y: inside(y / H, box.y, box.h, side / H), w: side / W, h: side / H };
+      const look = await brain.see(eyes.part(b, brain.SIDE, brain.SIDE));
+      return { box: b, look, wanted: want(look) };
+    };
+    const byWanted = (a, b) => b.wanted - a.wanted || b.look.s - a.look.s;
+    const first = [], patience = Date.now() + PATIENCE_MS;
+    const across = Math.ceil((box.w * W - side) / (side * 0.6)) + 1, down = Math.ceil((box.h * H - side) / (side * 0.6)) + 1;
+    for (let j = 0; j < down; j++) {
+      for (let i = 0; i < across && (!first.length || Date.now() < patience); i++) {
+        first.push(await lookAt(box.x * W + (box.w * W - side) * (i / Math.max(1, across - 1)), box.y * H + (box.h * H - side) * (j / Math.max(1, down - 1))));
+      }
+    }
+    first.sort(byWanted);
+    const closer = [first[0]];
+    side /= CLOSEST;
+    for (const { box: b } of first.slice(0, 2)) {
+      for (let k = 0; k < 9 && Date.now() < patience; k++) {
+        closer.push(await lookAt(b.x * W + (b.w * W - side) * ((k % 3) / 2), b.y * H + (b.h * H - side) * (Math.floor(k / 3) / 2)));
+      }
+    }
+    const [top] = closer.sort(byWanted);
+    if (top.wanted < WANTED) return null;
+    const [w, h] = fitArea(top.box.w * W, top.box.h * H, GLANCE_AREA);
+    return { ...top, img: eyes.part(top.box, w, h) };
   }
 
   // A cutout at another size, its edge smoothed
@@ -201,11 +256,18 @@
   }
 
   async function look(asked) {
-    await tasteNow();
+    const hungry = taste.hungry(await tasteNow());
     if (!seen) seen = await store.getSetting('perchSeen', []);
     const eyes = screenEyes();
-    const pick = await choose(eyes, { bird: JSON.parse(android.bird()), asked, want, seen });
+    const pick = await choose(eyes, { bird: JSON.parse(android.bird()), asked, hungry, want, seen });
     if (!pick) return null;
+    const calm = Boolean(await store.getSetting('reduceMotion', false));
+    if (pick.eat) {
+      let learned = 0;
+      await store.updateSetting('taste', (t) => { const res = taste.feed(t); learned = res.learned; return res.taste; });
+      android.mood(false);
+      return { eat: pick.eat, learned, calm };
+    }
     const { img, mask } = cutOut(eyes, pick);
     const photo = document.createElement('canvas');
     photo.width = img.width;
@@ -217,7 +279,7 @@
       originalDataUrl: photo.toDataURL('image/jpeg', 0.72),
       palette: colour.extractPaletteFromImageData(img, mask, 5)
     };
-    return { thing: pick.thing, sticker: holding.stickerDataUrl, calm: Boolean(await store.getSetting('reduceMotion', false)) };
+    return { thing: pick.thing, sticker: holding.stickerDataUrl, calm };
   }
 
   // Nothing but one colour from top to bottom: that is not a screen, that is no picture at all
@@ -228,7 +290,7 @@
   }
 
   global.MagpiePerch = {
-    // { thing, sticker, calm }, or null. When you asked and she comes back empty: { nothing: why }
+    // { thing, sticker, calm }, { eat, learned, calm }, or null. When you asked and she comes back empty: { nothing: why }
     async look(asked) {
       let found = null;
       try {
@@ -273,12 +335,6 @@
       const heard = await teach('drop-' + Date.now(), 'dropped', h.look);
       await remember(h, heard ? 0 : Date.now() + GRUDGE_MS);
       android.scolded(heard);
-    },
-
-    async feed() {
-      await store.updateSetting('taste', (t) => taste.feed(t).taste);
-      android.mood(false);
-      android.fed();
     }
   };
 

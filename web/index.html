@@ -114,16 +114,6 @@
           <img src="icons/magpie-perched.svg" alt="Magpie watching over the nest" />
         </button>
 
-        <!-- Shown when she is hungry -->
-        <button id="btn-treat" class="treat-btn hidden" type="button">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M12 9c1-3 3-5 6-5" fill="none" stroke="#8FBF6B" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="8.5" cy="14.5" r="5" fill="#D8433F"/><circle cx="15.8" cy="15" r="4.6" fill="#B92F3A"/>
-            <circle cx="7" cy="13" r="1.2" fill="#fff" opacity="0.7"/>
-          </svg>
-          <span>Feed</span>
-        </button>
-
         <!-- Empty State -->
         <div id="empty-state" class="empty-state">
           <div class="mascot-hero">
@@ -339,7 +329,7 @@
           <img src="icons/icon.svg" alt="Magpie icon" width="48" height="48" />
           <div>
             <h2 class="serif-title sheet-title" style="margin:0">Magpie</h2>
-            <div class="muted-small">Ooh, Shiny · v0.12.2 · On-device + Cloud Backup</div>
+            <div class="muted-small">Ooh, Shiny · v0.13.0 · On-device + Cloud Backup</div>
           </div>
         </div>
 
@@ -377,22 +367,19 @@
           </div>
         </div>
 
-        <div class="cloud-card">
+        <div id="perch-out" class="cloud-card hidden">
           <div class="cloud-card-head">
             <span class="serif-title">Your magpie</span>
             <span id="perch-hunger" class="muted-small">Fed. She’s listening.</span>
           </div>
-          <div id="perch-out" class="hidden">
             <p class="cloud-hint">
-              Send her out and she perches over your other apps. Tap her to grab the shiniest thing on screen. Tap her again while she’s carrying it and she drops it. She has to see your screen to do this, so Android asks each time: pick the entire screen, or just one app. She looks on this phone only, and saves only what she brings home.
+              Send her out and she perches over your other apps. Tap her to grab the shiniest thing on screen. Tap her again while she’s carrying it and she drops it. Tap her with food on screen and she eats. She only learns what you like while she’s fed, and hungry she fetches back what you fling out. She has to see your screen to do this, so Android asks each time: pick the entire screen, or just one app. She looks on this phone only, and saves only what she brings home.
             </p>
             <label class="toggle-row">
               <span>Swoop by herself while you scroll</span>
               <input id="toggle-perch-auto" type="checkbox" checked />
             </label>
             <button id="btn-perch" class="btn-gold full" type="button">Send her out</button>
-          </div>
-          <button id="btn-perch-feed" class="pill-btn ghost full" type="button">Feed her</button>
         </div>
 
         <label class="toggle-row">

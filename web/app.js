@@ -14,7 +14,7 @@
     'No regrets.'
   ];
 
-  const HUNGRY_QUIPS = ['Hungry.', 'Feed me first.', 'I can’t hear you over my stomach.'];
+  const HUNGRY_QUIPS = ['Hungry.', 'Find me a photo of food.', 'I can’t hear you over my stomach.'];
 
   const DISCARD_QUIPS = [
     'Out it goes.',
@@ -111,16 +111,17 @@
   // finds she has had a look at (perch.js gives them one while she is out).
   async function teachMagpie(find, kind) {
     const look = find.look || ((await MagpieStore.getFind(find.id)) || {}).look;
-    let heard = !state.hungry;
+    const listening = !state.hungry;
+    let heard = listening;
     if (look) await changeTaste((t) => { const res = MagpieTaste.teach(t, find.id, kind, look); heard = res.heard; return res.taste; });
-    return heard;
+    return heard || listening;
   }
 
+  // She eats what she finds on the screen while she is out, so only where she can go out does she get hungry
   function showHunger(taste) {
-    state.hungry = MagpieTaste.hungry(taste);
-    $('btn-treat').classList.toggle('hidden', !state.hungry || $('nest-watcher').classList.contains('hidden'));
+    state.hungry = Boolean(perchBridge) && MagpieTaste.hungry(taste);
     $('perch-hunger').textContent = state.hungry
-      ? 'Hungry. She won’t learn, and she fetches back what you fling out.'
+      ? 'Hungry. She’s not listening.'
       : 'Fed. She’s listening.';
   }
 
@@ -130,14 +131,6 @@
       const taste = MagpieTaste.tidy(t);
       return taste.fedAt ? taste : { ...taste, fedAt: Date.now() };
     }));
-  }
-
-  async function feedMagpie() {
-    let learned = 0;
-    await changeTaste((t) => { const res = MagpieTaste.feed(t); learned = res.learned; return res.taste; });
-    haptic('stash');
-    nudgeWatcher();
-    showToast(learned ? `Fed. She thought over ${learned} thing${learned === 1 ? '' : 's'} you told her.` : 'Fed. She’s listening.');
   }
 
   // Hungry, she goes out and brings back something you flung out
@@ -593,7 +586,6 @@
     const empty = state.finds.length === 0;
     $('empty-state').classList.toggle('hidden', !empty || state.isGridView);
     $('nest-watcher').classList.toggle('hidden', empty || state.isGridView);
-    $('btn-treat').classList.toggle('hidden', !state.hungry || empty || state.isGridView);
 
     const { visible, totalLayers } = getVisibleLayerFinds();
     const showLayers = !state.isGridView && totalLayers > 1;
@@ -2343,8 +2335,6 @@
       refreshPerchUI();
       $('settings-modal').classList.remove('hidden');
     });
-    $('btn-treat').addEventListener('click', feedMagpie);
-    $('btn-perch-feed').addEventListener('click', feedMagpie);
     $('btn-perch').addEventListener('click', () => {
       if (!perchBridge) return;
       if ($('btn-perch').dataset.out) perchBridge.stopPerch();
