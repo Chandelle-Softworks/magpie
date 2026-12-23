@@ -51,7 +51,9 @@ bash android/build-apk.sh
 
 The installed app reads `magpie/latest.json` in the public [chandelle-releases](https://github.com/Chandelle-Softworks/chandelle-releases) repo when it is opened and every six hours, and shows **Update to x.y.z** when a newer one is published. The first tap asks you to allow Magpie under **Install unknown apps**. After that, on Android 12 and later, updates also install by themselves in the background; Android 8 to 11 always asks. Releases must be tagged `vX.Y.Z` with an asset named `Magpie-vX.Y.Z.apk`.
 
-A tag here only makes a release in this repo. Phones get it once someone presses **Publish publicly…** for Magpie in Volet Ballet, which copies the APK to chandelle-releases and updates `latest.json`. Versions 0.8.0 to 0.10.0 read this repo's latest release instead, so they stop seeing updates once this repo is private.
+A tag makes a release here, then the workflow copies the APK to chandelle-releases and updates `latest.json`, which is when phones get it. That needs the `CHANDELLE_RELEASES_TOKEN` secret (write access to chandelle-releases only). Without it, use **Publish publicly…** for Magpie in Volet Ballet.
+
+The newest APK is always at https://github.com/Chandelle-Softworks/chandelle-releases/releases/download/magpie-latest/Magpie.apk. Versions 0.8.0 to 0.10.0 read this repo's latest release instead, so they stop seeing updates once this repo is private.
 
 #### Signing
 
