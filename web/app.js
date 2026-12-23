@@ -2427,7 +2427,13 @@
       $('settings-modal').classList.remove('hidden');
     });
     // Opening or closing a sheet can change where she belongs
-    const sheets = new MutationObserver(() => wings.refresh());
+    const sheets = new MutationObserver(() => {
+      // A sheet slides in, and she lands on its edge
+      const until = performance.now() + 600;
+      const along = () => { wings.refresh(); if (performance.now() < until) requestAnimationFrame(along); };
+      along();
+    });
+    new ResizeObserver(() => wings.refresh()).observe($('settings-modal').firstElementChild);
     for (const id of ['settings-modal', 'studio-modal']) sheets.observe($(id), { attributes: true, attributeFilter: ['class'] });
     for (const kind of ['pointerdown', 'pointermove']) window.addEventListener(kind, (e) => wings.glance(e.clientX, e.clientY), { passive: true });
     for (const id of ['btn-perch', 'btn-nest-perch']) $(id).addEventListener('click', () => {

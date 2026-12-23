@@ -38,7 +38,9 @@
     const bird = global.Magpie3D && global.Magpie3D.create({ layer, size: SIZE, still, onEvent, frame: onFrame });
     if (!bird) return null;
     // task: what she is busy with, null when she is home or on her way. at: the place she is or is heading for
-    let task = null, at, timer = 0, glance = 0, key = null;
+    // perch: the very point she stands on. It is a plain object, not a function, so that she can rest between
+    // movements; it is changed when the page moves under her.
+    let task = null, at, perch = null, timer = 0, glance = 0, key = null;
 
     const dropKey = () => {
       if (key && bird.carrying === key) bird.drop();
@@ -56,7 +58,6 @@
       clearTimeout(timer);
       dropKey();
       bird.lookAt(null);
-      bird.show(true);
       at = null;
       task = job;
       return () => task === job;
@@ -101,6 +102,10 @@
       if (task) return;
       const spot = place();
       if (at === undefined || (spot ? spot.id : 'out') !== at) settle();
+      else if (spot && (Math.abs(spot.x - perch.x) > 0.5 || Math.abs(spot.y - perch.y) > 0.5)) {
+        Object.assign(perch, spot);
+        bird.lookAt(null);   // wakes her, and she keeps her feet on it
+      }
     }
 
     function settle() {
@@ -109,16 +114,11 @@
       bird.lookAt(null);
       if (!spot) {
         dropKey();
-        if (first || still()) { bird.show(false); return; }
-        const here = bird.where().body, w = global.innerWidth;
-        bird.flyTo({ x: here.x < w / 2 ? -SIZE * 1.4 : w + SIZE * 1.4, y: Math.max(-SIZE, here.y - 260) })
-          .then((gone) => { if (gone && at === 'out' && !task) bird.show(false); });
+        bird.leave();
         return;
       }
       layer.classList.toggle('above', id === 'settings');
-      bird.show(true);
-      let last = spot;
-      const perch = () => { const now = place(); if (now && now.id === id) last = now; return last; };
+      perch = spot;
       if (!spot.key) dropKey();
       if (key) fitKey(spot.size);
       if (first || still()) {
@@ -136,7 +136,7 @@
     // It has left her bill; she watches it go, then heads home. path(): where it is now, null once it is gone
     function seeOff(path, ms) {
       const b = bird.where(), standing = b.mode === 'stand', mine = begin({});
-      if (bird.flick) bird.flick();
+      bird.flick();
       if (!standing) bird.flyTo({ x: b.bill.x, y: b.bill.y - 24 }, { quick: true });
       let last = path();
       bird.lookAt(() => (last = path() || last));
