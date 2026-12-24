@@ -260,6 +260,9 @@
       if (first) errand('follow', () => bird.flyTo(() => finger, { quick: true }));
     },
 
+    // Put down on another screen (Windows): she is where she was, counted from that screen's corner
+    moveTo(x, y) { finger = null; turn++; busy = false; bird.sit({ x, y, facing: home.facing }); sent = ''; },
+
     // Birds search by looking hard at one spot after the other
     search(on) {
       stopHunting();

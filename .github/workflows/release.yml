@@ -2,7 +2,7 @@ name: Deploy Web App & Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/windows-app]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -76,6 +76,31 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/Magpie-*.apk
+
+  build-windows-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: windows/build.ps1
+      - name: Use it on a real desktop
+        shell: pwsh
+        env:
+          # These machines have no graphics card
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --enable-unsafe-swiftshader
+        run: windows/test/desk.ps1
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Magpie-Windows-pictures
+          path: dist/windows/pictures
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Magpie-Windows
+          path: dist/windows/Magpie-Setup-*.exe
 
   # Josiah, Dec 22, 2026: Magpie publishes automatically. Phones and the permanent link follow chandelle-releases.
   publish:

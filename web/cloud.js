@@ -245,7 +245,9 @@
     if (hasAndroidCloud()) {
       const status = await getStatus();
       if (!status.linked) return { ok: false, unlinked: true };
-      return callAndroidAsync(() => window.MagpieAndroid.writeCloudBackup(json));
+      const saved = await callAndroidAsync(() => window.MagpieAndroid.writeCloudBackup(json));
+      // Windows shares the phone's file, and notices when the phone has written to it since
+      return saved.stale ? mergeThenBackUp() : saved;
     }
 
     if (hasFileSystemAccess()) {
