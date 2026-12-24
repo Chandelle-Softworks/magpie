@@ -10,7 +10,7 @@
   const SIZE = 132;                 // bill to tail tip, in dp
   const VIEW = 320;                 // room for her, spread wings and a large find
   const SPOT = { x: 80, y: 66 };    // where in the window her body is: just clear of wings and tail
-  const LADEN = 96, LARGE = 125;    // the same, across, with a find in her bill, and with one at its full size
+  const LADEN = 96, LARGE = 150;    // the same, across, with a find in her bill, and with one at its full size
   const STEP = 40;                  // on her feet, hops included, she stays this close to where she landed
   const SHIFT = 0.1;                // seconds in which she goes from one to the other, unseen because she is flying
   const LOOT = 54;                  // longest side of what she carries, once she has it home

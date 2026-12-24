@@ -35,7 +35,7 @@ Filename: "{app}\Magpie.exe"; Description: "Open Magpie"; Flags: nowait postinst
 
 ; The nest itself, in %LOCALAPPDATA%\Magpie, is left alone.
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM Magpie.exe"; Flags: runhidden; RunOnceId: "Close"
+Filename: "{app}\Magpie.exe"; Parameters: "--quit"; RunOnceId: "Close"
 
 [Code]
 procedure CurUninstallStepChanged(Step: TUninstallStep);
@@ -50,5 +50,6 @@ var Code: Integer;
 begin
   if FileExists(ExpandConstant('{app}\Magpie.exe')) then
     Exec(ExpandConstant('{app}\Magpie.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1000);
   Result := '';
 end;

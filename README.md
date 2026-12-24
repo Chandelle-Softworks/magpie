@@ -28,10 +28,16 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
     - An APK installed from a file may show the "display over other apps" switch greyed out: open Magpie's App info, ⋮, **Allow restricted settings**.
   - Native Android Share Sheet bridge for `"Fine."` sticker sharing and `.magpie.json` backups
   - Reproducible build script (`android/build-apk.sh`)
+- **`windows/`** — The little Windows app (`Magpie-Setup-vX.Y.Z.exe`, 64-bit Windows 10 and 11). The nest is a small window in the corner; **Send her out** and she perches over your other windows, and everything under *The magpie over other apps* goes for her here too, with a click for a tap.
+  - C# on the .NET Framework and WebView2 that Windows already has. `Nest.cs` shows `web/`, `Perch.cs` is `PerchService.java` for a desktop, and `bridge.js` gives the pages the same bridges as on the phone.
+  - Drag her to either side of any screen. Right-click her, or her icon by the clock, for the menu, which can also send her out when Windows starts. She is quiet while something else plays sound or fills the screen.
+  - She looks at the screen only in memory; only the thing she took and the photo around it are saved. Windows doesn’t ask for permission the way Android does.
+  - The nest is in `%LOCALAPPDATA%\Magpie` and stays when Magpie is uninstalled. OneDrive in Settings uses the same backup file as the phone, in the PC's own OneDrive folder.
+  - Build: `powershell -File windows/build.ps1` on any Windows PC; the installer also needs Inno Setup 6. `windows/test/` uses it with a real mouse on GitHub's machines and keeps pictures of it with every run. The installer isn't signed, so SmartScreen warns about it.
 - **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.
 - **`web/bird/`** — The 3D magpie every screen shares. `model.js` is her body, `magpie3d.js` moves her (how to drive her is at the top of that file), `three.min.js` is three.js r160 (MIT). `test/bench/bird.html` shows her on her own.
 - **`web/sounds.js`** — What she sounds like: real recordings in `web/sounds/` (sources and licenses in its README). It listens for the window event `magpie`, `{ detail: { name, ...} }`, with the bird’s own event names. `Voice.java` does her calls over other apps. Silent mode, or the switch in Settings, keeps her quiet; over other apps so does music or a video.
-- **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and builds/attaches `Magpie.apk` to GitHub Releases on `v*` tags.
+- **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and builds, tests and attaches the APK and the Windows installer to GitHub Releases on `v*` tags.
 
 ## Running locally
 
@@ -51,7 +57,9 @@ bash android/build-apk.sh
 
 The installed app reads `magpie/latest.json` in the public [chandelle-releases](https://github.com/Chandelle-Softworks/chandelle-releases) repo when it is opened and every six hours, and shows **Update to x.y.z** when a newer one is published. The first tap asks you to allow Magpie under **Install unknown apps**. After that, on Android 12 and later, updates also install by themselves in the background; Android 8 to 11 always asks. Releases must be tagged `vX.Y.Z` with an asset named `Magpie-vX.Y.Z.apk`.
 
-A tag makes a release here, then the workflow copies the APK to chandelle-releases and updates `latest.json`, which is when phones get it. That needs the `CHANDELLE_RELEASES_TOKEN` secret (write access to chandelle-releases only). Without it, use **Publish publicly…** for Magpie in Volet Ballet.
+The Windows app reads the same file and shows the same button; it installs only when you click it.
+
+A tag makes a release here, then the workflow copies the APK and the Windows installer to chandelle-releases and updates `latest.json`, which is when phones and PCs get them. That needs the `CHANDELLE_RELEASES_TOKEN` secret (write access to chandelle-releases only). Without it, use **Publish publicly…** for Magpie in Volet Ballet.
 
 The newest APK is always at https://github.com/Chandelle-Softworks/chandelle-releases/releases/download/magpie-latest/Magpie.apk. Versions 0.8.0 to 0.10.0 read this repo's latest release instead, so they stop seeing updates once this repo is private.
 

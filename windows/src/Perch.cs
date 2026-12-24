@@ -249,7 +249,7 @@ namespace Magpie
         /// <summary>Over everything, in this order: the branch, her, and what feels a click on her.</summary>
         void Raise()
         {
-            foreach (Form f in new Form[] { wood, bird, touch }) if (f.Visible) Win.Place(f.Handle, f.Bounds);
+            foreach (Form f in new Form[] { wood, bird, touch }) if (f.Visible) Win.Raise(f.Handle);
         }
 
         // ---- What she is asked, and what she reports ----

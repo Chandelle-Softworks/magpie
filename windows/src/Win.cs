@@ -10,7 +10,7 @@ namespace Magpie
     {
         public const int NoActivate = 0x08000000, ToolWindow = 0x80, TopMost = 0x8, Layered = 0x80000, ClickThrough = 0x20,
             NoRedirectionBitmap = 0x00200000;
-        const uint SwpNoSize = 1, SwpNoZOrder = 4, SwpNoActivate = 0x10;
+        const uint SwpNoSize = 1, SwpNoMove = 2, SwpNoZOrder = 4, SwpNoActivate = 0x10;
         static readonly IntPtr HwndTopMost = new IntPtr(-1);
 
         [StructLayout(LayoutKind.Sequential)] public struct Pt { public int X, Y; public Pt(int x, int y) { X = x; Y = y; } }
@@ -39,6 +39,8 @@ namespace Magpie
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int which, ref int value, int size);
 
         public static void Move(IntPtr h, int x, int y) { SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate); }
+        /// <summary>Over everything, where it is. Layered windows move without telling their form, so its Bounds are no guide.</summary>
+        public static void Raise(IntPtr h) { SetWindowPos(h, HwndTopMost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate); }
         public static void Place(IntPtr h, Rectangle r) { SetWindowPos(h, HwndTopMost, r.X, r.Y, r.Width, r.Height, SwpNoActivate); }
 
         /// <summary>Keeps a window out of pictures of the screen, or lets it back in. False where Windows can't.</summary>
