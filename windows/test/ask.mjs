@@ -2,12 +2,13 @@
 // answer starts right. Usage: node ask.mjs <part of the page's address> <expression> [start]
 const [, , part, expression, start = ''] = process.argv;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let page = null, said = '';
+let page = null, said = '', pages = [];
 for (let i = 0; !page && i < 60; i++) {
-  page = (await fetch('http://127.0.0.1:9333/json').then((r) => r.json()).catch(() => [])).find((t) => t.type === 'page' && t.url.includes(part));
+  try { pages = await fetch('http://127.0.0.1:9333/json').then((r) => r.json()); } catch (err) { pages = String(err.cause || err); }
+  page = Array.isArray(pages) && pages.find((t) => t.webSocketDebuggerUrl && t.url.includes(part));
   if (!page) await sleep(500);
 }
-if (!page) { console.error(`No page like ${part}`); process.exit(1); }
+if (!page) { console.error(`No page like ${part} in`, Array.isArray(pages) ? pages.map((t) => `${t.type} ${t.url}`) : pages); process.exit(1); }
 const socket = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => { socket.onopen = r; });
 const ask = () => new Promise((r) => {
