@@ -13,6 +13,7 @@ Add-Type -Namespace T -Name U -MemberDefinition @'
 $null = [T.U]::SetProcessDPIAware()
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "Resolution stays: $_" }
 Start-Sleep 2
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += ' --remote-debugging-port=9333' # for ask.mjs
 $log = "$env:LOCALAPPDATA\Magpie\log.txt"
 $script:n = 0
 function Get-Picture($name) {
@@ -64,6 +65,18 @@ try {
   Wait-Log 'In the nest' 30
   Start-Sleep 6
   Get-Picture 'back'
+
+  # There is no child here, so she is told that she saw one, where the ring is
+  node "$PSScriptRoot\ask.mjs" perch.html "(() => { const look = MagpiePerch.look; MagpiePerch.look = async (asked, mine) => { MagpiePerch.look = look; MagpiePerchAndroid.saw(JSON.stringify({ dive: { x: 0.283, y: 0.31 } }), mine); }; return 'told'; })()" told
+  if ($LASTEXITCODE) { throw 'She can not be told' }
+  Send-Click $herX $herY
+  Start-Sleep -Milliseconds 1500
+  Send-Click $herX $herY     # her own pick
+  Wait-Log 'diving at a child' 20
+  $landed = @(Select-String -Path $log -Pattern 'Back on her branch').Count
+  1..12 | ForEach-Object { Get-Picture 'diving'; Start-Sleep -Milliseconds 120 }
+  Wait-Log 'Back on her branch' 20 ($landed + 1)
+  Get-Picture 'after the dive'
 
   Send-Click $herX $herY -Right
   Start-Sleep 1

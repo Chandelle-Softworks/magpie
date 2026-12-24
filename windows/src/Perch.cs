@@ -332,6 +332,7 @@ namespace Magpie
             if (dragging || leaving) return;
             if (!ok) { Fly("home"); return; } // the way was cut off
             flying = false;
+            Log.Write("Back on her branch");
             Wake();
             Raise();
             if (errand == "eat") Think("ate()");
@@ -654,13 +655,19 @@ namespace Magpie
             Ask("search", false);
             lookEnded = Now;
             lookTook = lookEnded - lookBegan;
-            if (found != null || lookedAsked) Log.Write("Looked for " + lookTook + " ms, " + (found == null ? "nothing" : found.ContainsKey("nothing") ? "nothing: " + found["nothing"] : found.ContainsKey("eat") ? "food" : "took something"));
+            if (found != null || lookedAsked) Log.Write("Looked for " + lookTook + " ms, " + (found == null ? "nothing" : found.ContainsKey("nothing") ? "nothing: " + found["nothing"] : found.ContainsKey("eat") ? "food" : found.ContainsKey("dive") ? "diving at a child" : "took something"));
             if (nestOpen || dragging || leaving || locked || found == null) return;
             if (found.ContainsKey("nothing")) { Say(Excuse(found, pointed)); return; }
             if (found.ContainsKey("eat"))
             {
                 var food = (Dictionary<string, object>)found["eat"];
                 Fly("eat", (F(food["x"]) + F(food["w"]) / 2) * W, (F(food["y"]) + F(food["h"]) / 2) * H, found["calm"]);
+                return;
+            }
+            if (found.ContainsKey("dive"))
+            {
+                var child = (Dictionary<string, object>)found["dive"];
+                Fly("dive", F(child["x"]) * W, F(child["y"]) * H);
                 return;
             }
             if (loot != null) loot.Dispose();
