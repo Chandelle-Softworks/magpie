@@ -126,8 +126,11 @@ html, body {
 .layer-label { color: var(--muted); }
 
 /* Messy Woven Nest Canvas */
+/* A nest is about as wide as it is deep. On a wide screen it stays that way, in the middle, instead of filling the page. */
+.stage { container-type: size; }
 .nest-canvas {
   flex: 1; position: relative; overflow: hidden; touch-action: none;
+  width: 100%; max-width: max(420px, 88cqh); align-self: center;
 }
 
 .nest-environment {

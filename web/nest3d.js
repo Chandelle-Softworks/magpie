@@ -39,12 +39,12 @@
   // From places in the nest (x right, y down as saved, z up, in px of a nest seen from straight above) to places
   // on the page and back. yaw turns it clockwise, in radians. It draws back as its long side comes round.
   // width, height: the nest's own. page: how high the piece of page is that it is seen on; that is as wide as the nest.
-  function viewOf({ width, height, page = height, yaw = 0, tilt: least = TILT, rim }) {
+  function viewOf({ width, height, page = height, yaw = 0, tilt: least = TILT, rim, reach = 1.03 }) {
     // Side on a long nest is seen from a little higher up, so that it doesn't get so narrow
     const c = cos(yaw), s = sin(yaw), tilt = least ? least - 0.2 * s * s * max(0, min(1, (height / width - 1) / 0.6)) : 0, ct = cos(tilt), st = sin(tilt), a = width / 2, b = height / 2, q = 2.4 / 1.4;
     const span = (u, v) => ((a * abs(u)) ** q + (b * abs(v)) ** q) ** (1 / q), high = rim && tilt ? rimHeight(rim) : 0;
-    // Turned, it leaves her some room at the sides
-    const zoom = tilt ? min(1, (mix(1.03, 0.95, min(1, 2 * s * s)) * a) / span(c, s), (0.48 * page) / (span(s, c) * ct + (high * st) / 2)) : 1;
+    // reach: how much of the width it takes up. Turned, it leaves her some room at the sides
+    const zoom = tilt ? min(1, (mix(reach, min(reach, 0.95), min(1, 2 * s * s)) * a) / span(c, s), (0.48 * page) / (span(s, c) * ct + (high * st) / 2)) : 1;
     const cx = a, cy = page / 2 + (high * st * zoom) / 2;
     const view = {
       width, height, page, yaw, tilt, zoom, cx, cy, rim, up: st * zoom,
