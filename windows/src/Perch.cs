@@ -54,7 +54,7 @@ namespace Magpie
     sealed class Perch
     {
         // The same as in PerchService.java, in ms
-        const int ShowOff = 3500, Glance = 700, MovingLook = 900, Lost = 25000, Aim = 4000, Choose = 8000, BubbleFor = 5000, Astray = 12000;
+        const int ShowOff = 3500, Glance = 700, MovingLook = 900, Lost = 25000, Aim = 4000, Choose = 8000, BubbleFor = 5000, Astray = 12000, AnotherDive = 4000;
         const float Changed = 5f, Moving = 1.5f;
         const int ThumbW = 48, ThumbH = 30;
         const int View = 320;       // dp, as in perch-bird.js
@@ -670,6 +670,7 @@ namespace Magpie
                 foreach (Dictionary<string, object> child in (object[])found["dive"])
                     spots.Add(new Dictionary<string, object> { { "x", F(child["x"]) * W }, { "y", F(child["y"]) * H } });
                 Fly("dive", spots, F(found["fury"]));
+                astray.In(Astray + AnotherDive * (spots.Count - 1), WentAstray);
                 return;
             }
             if (loot != null) loot.Dispose();
