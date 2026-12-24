@@ -54,6 +54,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
@@ -92,7 +93,7 @@ public class PerchService extends Service implements BirdView.Listener {
     private static final long DARK_MS = 1200;
     private static final long BUBBLE_MS = 5000;
     /** No errand takes this long. If one does, the page she lives in has stopped. */
-    private static final long ASTRAY_MS = 12000;
+    private static final long ASTRAY_MS = 12000, ANOTHER_DIVE_MS = 4000;
     /** Longest side of what she carries home, in dp, as in web/perch-bird.js. */
     private static final float LOOT = 54;
     private static final int CAPTURE_SHORT_SIDE = 1080;
@@ -890,7 +891,7 @@ public class PerchService extends Service implements BirdView.Listener {
         }
     }
 
-    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, { dive: point }, null, or { nothing: why } if you asked. */
+    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, { dive: points, fury }, null, or { nothing: why } if you asked. */
     private void saw(JSONObject found) {
         if (!looking) return; // she had been given up on
         main.removeCallbacks(lost);
@@ -913,8 +914,16 @@ public class PerchService extends Service implements BirdView.Listener {
         }
         try {
             if (found.has("dive")) {
-                JSONObject child = found.getJSONObject("dive");
-                fly("dive(%.1f,%.1f)", child.getDouble("x") * screenW / dp, child.getDouble("y") * screenH / dp);
+                JSONArray children = found.getJSONArray("dive");
+                StringBuilder spots = new StringBuilder();
+                for (int i = 0; i < children.length(); i++) {
+                    JSONObject child = children.getJSONObject(i);
+                    spots.append(String.format(Locale.US, "{x:%.1f,y:%.1f},", child.getDouble("x") * screenW / dp, child.getDouble("y") * screenH / dp));
+                }
+                Log.i("Magpie", "Dives: " + children.length() + ", fury " + found.optDouble("fury"));
+                fly("dive([%s],%.2f)", spots, found.optDouble("fury", 0));
+                main.removeCallbacks(astray);
+                main.postDelayed(astray, ASTRAY_MS + ANOTHER_DIVE_MS * (children.length() - 1));
                 return;
             }
             if (found.has("eat")) {

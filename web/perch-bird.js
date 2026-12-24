@@ -17,8 +17,8 @@
   const STICKER_PAD = 16;           // empty border cutter.js leaves round a sticker, in its own pixels
   const SETTLE = 0.09;              // seconds in which the window catches up with her after take-off
   const WOOD = { w: 88, h: 30, stand: 52, top: 9 }; // the branch, in dp; she stands 52 dp from the edge
-  const CLEAR = 34;                 // her middle passes this far above what she dives at: a near miss
-  const DIVE_MS = 1150;
+  const CLEAR = 34, CLOSE = 22;     // her middle passes this far above what she dives at: a near miss, and a nearer one when she is furious
+  const DIVE_MS = 1150, FAST_MS = 820;
   const OUTSIDE = 150;              // this far past the edge she is out of sight
 
   /* ---------- sums, tested without a screen ---------- */
@@ -94,9 +94,9 @@
 
   // A dive at a point: from `side` of it (-1 is left) and above, down past it and up again on the other side.
   // `t` runs from 0 to 1, and from a standstill she gets faster and faster. She is lowest a little over halfway.
-  function dive(at, side, screen, t) {
+  function dive(at, side, screen, t, clear = CLEAR) {
     const u = 2 * Math.pow(t, 1.5) - 1, room = Math.max(60, side < 0 ? at.x - 40 : screen.w - 40 - at.x), out = Math.max(60, side < 0 ? screen.w - 40 - at.x : at.x - 40);
-    const high = Math.min(Math.max(90, at.y - 70), screen.h * 0.36), low = at.y - CLEAR;
+    const high = Math.min(Math.max(90, at.y - 70), screen.h * 0.36), low = at.y - clear;
     return u < 0 ? { x: at.x - side * u * Math.min(170, room), y: low - high * u * u } : { x: at.x - side * u * Math.min(170, out), y: low - high * 0.6 * u * u };
   }
 
@@ -238,21 +238,26 @@
       });
     },
 
-    // Up, down at it as if she meant it, and away again at the last moment
-    dive(x, y) {
+    // Up, down at it as if she meant it, and away again at the last moment. Then round and down at the next one:
+    // `spots` has { x, y } for every time she comes down. Fury (0 to 1) makes her faster and brings her closer.
+    dive(spots, fury = 0) {
       errand('dive', async (mine) => {
-        const at = { x, y }, side = bird.where().body.x < x ? -1 : 1, top = dive(at, side, screen, 0);
-        bird.lookAt(at);
-        if (!(await bird.flyTo(top, { near: 24 })) || !mine()) return false;
-        bird.lookAt(null);
-        const began = performance.now();
-        await new Promise((over) => {
-          bird.drive(() => {
-            const t = Math.min(1, (performance.now() - began) / DIVE_MS);
-            if (t === 1) setTimeout(over);
-            return dive(at, side, screen, t);
-          }).then(over);
-        });
+        const takes = DIVE_MS + (FAST_MS - DIVE_MS) * fury, clear = CLEAR + (CLOSE - CLEAR) * fury;
+        for (const [i, at] of spots.entries()) {
+          const side = bird.where().body.x < at.x ? -1 : 1, top = dive(at, side, screen, 0, clear);
+          bird.lookAt(at);
+          if (!(await bird.flyTo(top, { near: 24, quick: i > 0 || fury > 0.5 })) || !mine()) return false;
+          bird.lookAt(null);
+          const began = performance.now();
+          await new Promise((over) => {
+            bird.drive(() => {
+              const t = Math.min(1, (performance.now() - began) / takes);
+              if (t === 1) setTimeout(over);
+              return dive(at, side, screen, t, clear);
+            }).then(over);
+          });
+          if (!mine()) return false;
+        }
         return mine() && land();
       });
     },

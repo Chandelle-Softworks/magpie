@@ -22,7 +22,7 @@ Add-Content "$copy\bridge.js" @'
 if (location.pathname.endsWith('/perch.html')) addEventListener('load', () => {
   const look = MagpiePerch.look;
   let asks = 0;
-  MagpiePerch.look = async (asked, mine, at) => asked && !at && ++asks === 2 ? MagpiePerchAndroid.saw(JSON.stringify({ dive: { x: 0.283, y: 0.31 } }), mine) : look(asked, mine, at);
+  MagpiePerch.look = async (asked, mine, at) => asked && !at && ++asks === 2 ? MagpiePerchAndroid.saw(JSON.stringify({ dive: [{ x: 0.283, y: 0.31 }, { x: 0.4, y: 0.35 }], fury: 0.3 }), mine) : look(asked, mine, at);
 });
 '@
 $log = "$env:LOCALAPPDATA\Magpie\log.txt"

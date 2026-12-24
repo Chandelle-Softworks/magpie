@@ -10,6 +10,8 @@
   const SPREAD = [0.26862954, 0.26130258, 0.27577711];
   const FOOD_AMONG_DULL = 2;   // "food" is the third of the dull words
   const SHARPNESS = 100;       // how the model itself weighs likeness to words
+  const CROWD = 7;             // "many children" counts as this many
+  const CROWD_DOUBT = 1;       // and has to beat one or two by this much
   let run = null;
   let words = null;
 
@@ -23,7 +25,7 @@
   function use(model, shinyWords) {
     run = model;
     words = { size: shinyWords.size };
-    for (const kind of ['shiny', 'dull', 'food', 'child', 'grown']) words[kind] = floats(shinyWords[kind] || '');
+    for (const kind of ['shiny', 'dull', 'food', 'child', 'grown', 'count']) words[kind] = floats(shinyWords[kind] || '');
   }
 
   // Any picture, squeezed to the square the model wants
@@ -52,6 +54,13 @@
   // And for a child, against grown-ups and everything else. Above 1 is a child, or somebody not much older.
   function childishness(v) { return Math.log(side(words.child, v) / (side(words.grown, v) + side(words.shiny, v) + side(words.dull, v) + side(words.food, v))); }
 
+  // About how many children, in a picture that has any: from 1 up to CROWD. She tells one from two from a crowd, no finer.
+  function headcount(v) {
+    if (!words.count.length) return 1;
+    const [one, two, many] = [0, 1, 2].map((k) => side(words.count.subarray(k * words.size, (k + 1) * words.size), v)), crowd = many / Math.exp(CROWD_DOUBT);
+    return Math.max(1, Math.round((one + 2 * two + CROWD * crowd) / (one + two + crowd)));
+  }
+
   function side(list, v, except = -1) {
     let sum = 0;
     for (let i = 0; i < list.length; i += words.size) {
@@ -73,5 +82,5 @@
     return { s: Math.round(shininess(v) * 100) / 100, v };
   }
 
-  global.MagpieBrain = { use, input, see, tastiness, childishness, ready: () => Boolean(run), SIDE };
+  global.MagpieBrain = { use, input, see, tastiness, childishness, headcount, ready: () => Boolean(run), SIDE };
 })(typeof window !== 'undefined' ? window : globalThis);

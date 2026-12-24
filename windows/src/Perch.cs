@@ -54,7 +54,7 @@ namespace Magpie
     sealed class Perch
     {
         // The same as in PerchService.java, in ms
-        const int ShowOff = 3500, Glance = 700, MovingLook = 900, Lost = 25000, Aim = 4000, Choose = 8000, BubbleFor = 5000, Astray = 12000;
+        const int ShowOff = 3500, Glance = 700, MovingLook = 900, Lost = 25000, Aim = 4000, Choose = 8000, BubbleFor = 5000, Astray = 12000, AnotherDive = 4000;
         const float Changed = 5f, Moving = 1.5f;
         const int ThumbW = 48, ThumbH = 30;
         const int View = 320;       // dp, as in perch-bird.js
@@ -644,7 +644,7 @@ namespace Magpie
             }
         }
 
-        /// <summary>What she made of it: { thing, sticker, calm }, { eat, calm }, nothing at all, or { nothing: why } if you asked.</summary>
+        /// <summary>What she made of it: { thing, sticker, calm }, { eat, calm }, { dive: points, fury }, nothing at all, or { nothing: why } if you asked.</summary>
         void Saw(Dictionary<string, object> found)
         {
             if (!looking) return; // she had been given up on
@@ -666,8 +666,11 @@ namespace Magpie
             }
             if (found.ContainsKey("dive"))
             {
-                var child = (Dictionary<string, object>)found["dive"];
-                Fly("dive", F(child["x"]) * W, F(child["y"]) * H);
+                var spots = new List<object>();
+                foreach (Dictionary<string, object> child in (object[])found["dive"])
+                    spots.Add(new Dictionary<string, object> { { "x", F(child["x"]) * W }, { "y", F(child["y"]) * H } });
+                Fly("dive", spots, F(found["fury"]));
+                astray.In(Astray + AnotherDive * (spots.Count - 1), WentAstray);
                 return;
             }
             if (loot != null) loot.Dispose();

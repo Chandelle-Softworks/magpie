@@ -10,7 +10,13 @@
   const CUT_AREA = 520 * 520;      // the one she takes
   const FOOD = 1;                  // a photo this much more like food than anything else is food
   const CHILD = 1;                 // and this much more like a child than anything else, a child
-  const DIVE_REST_MS = 60 * 1000;  // from one dive to the next
+  const MAYBE_CHILD = -1;          // from here on up to that she looks closer, at pieces of this much of its short side
+  const CLOSER_SHARE = 0.6;
+  const CHILD_CLOSE_BY = 1.5;      // and then a piece has to be this much like one
+  const DIVE_REST_MS = 10 * 1000;  // from one attack to the next while she has nothing much against them
+  const DIVE_AGAIN_MS = 45 * 1000; // and before she goes for the same photo again
+  const FURIOUS = 150;             // the grudge at which she is two thirds of the way to as angry as she gets
+  const MOST_DIVES = 5;            // in one attack
   const CHILD_SHARES = [0.6, 0.38]; // looking for the child in a photo: pieces of this much of its short side
   const WANTED = 0.5;
   const MAX_CUT_OFF = 0.14;        // on her own she leaves things that run off their photo
@@ -24,6 +30,7 @@
   const SAME_THING = 0.6;          // overlap between the quick cutout and the sharp one
   const SURE_SAME = 0.85;
   const SEEN_MAX = 400;
+  const SAME_CHILDREN = 0.95;      // stricter for children: photos of one family are a lot alike
   const GLANCED_MAX = 60;
   const GRUDGE_MS = 5 * 60 * 1000; // told to drop it while hungry, she tries again after this
 
@@ -56,16 +63,42 @@
     return look;
   }
 
-  const dived = [];                // the photos she has dived at, as she sees them
+  // ---- Her grudge against children ----
+  // Every photo with children in it that she has not seen before adds to it for good, and more children at once
+  // add more than their number: 1 for one, 3 for two, 28 for a crowd of seven. The angrier she is, the less she rests
+  // between attacks, the sooner she is back at the same photo, and the more often, faster and closer she comes down.
+  const met = [];                  // the photos with children she has seen lately: { v, at: when she last attacked it }
   let divedAt = -Infinity;
+
+  const offence = (children) => (children * (children + 1)) / 2;
+  const fury = (grudge) => 1 - Math.exp(-grudge / FURIOUS); // 0 to 1
+  const swoops = (children, anger) => Math.min(MOST_DIVES, Math.round(1 + 2 * anger + 0.6 * (children - 1) * (0.5 + anger)));
+
+  // How many children are in a photo, 0 for none. Small in a big photo they are easily missed, so when in doubt she looks closer.
+  async function childrenIn(eyes, box, look, want) {
+    if (look.children !== undefined) return look.children;
+    const young = brain.childishness(look.v);
+    let any = young > CHILD;
+    if (!any && young > MAYBE_CHILD) {
+      const W = box.w * eyes.width, H = box.h * eyes.height, side = Math.min(W, H) * CLOSER_SHARE, w = side / eyes.width, h = side / eyes.height;
+      for (let k = 0; k < 3 && !any; k++) {
+        const close = await brain.see(eyes.part({ x: box.x + (box.w - w) * (k / 2), y: box.y + (box.h - h) * (W >= H ? 0.3 : k / 2), w, h }, brain.SIDE, brain.SIDE));
+        want(close); // gives up here if there is something else to look at by now
+        any = brain.childishness(close.v) > CHILD_CLOSE_BY;
+      }
+    }
+    look.children = any ? brain.headcount(look.v) : 0;
+    return look.children;
+  }
 
   // The best thing on the screen, or null.
   // eyes.whole(width) gives the whole screen; eyes.part(box, w, h) gives a piece of it at w by h
   // (boxes are shares of the screen). bird = where she sits, so she does not steal herself.
   // asked = you tapped her: then she takes the best there is, wanted or not, seen before or not.
   // Asked with food on the screen, she eats: { eat: box }. Hungry, that comes before anything shiny.
-  // On her own she also dives at a child, like a magpie that has a nest to guard: { dive: { x, y } }, once a photo.
-  async function choose(eyes, { bird = null, asked = false, hungry = false, dives = false, want, seen = [], now = Date.now() }) {
+  // On her own she also dives at a child, like a magpie that has a nest to guard: { dive: [{ x, y }, ...], fury }.
+  // grudge = what she has against children so far; resent(more) is told what a new photo of them adds to it.
+  async function choose(eyes, { bird = null, asked = false, hungry = false, dives = false, grudge = 0, resent = () => {}, want, seen = [], now = Date.now() }) {
     // On her own she takes one thing from a photo, and does not come back to that photo or that thing
     const old = asked ? [] : seen.filter((s) => !s.until || s.until > now);
     const small = eyes.whole(SCREEN_WIDTH);
@@ -80,19 +113,25 @@
       const look = await lookAtPhoto(eyes, box, img), wanted = want(look);
       const tasty = asked ? brain.tastiness(look.v) : 0;
       if (tasty > (meal ? meal.tasty : FOOD)) meal = { eat: box, tasty };
-      if (dives && !asked && now - divedAt >= DIVE_REST_MS && !dived.some((v) => alike(v, look.v) >= SAME_PHOTO)) {
-        const young = brain.childishness(look.v);
-        if (young > (child ? child.young : CHILD)) child = { box, look, young };
+      const children = dives && !asked ? await childrenIn(eyes, box, look, want) : 0;
+      if (children) {
+        let before = null, how = 0;
+        for (const m of met) { const a = alike(m.v, look.v); if (a > how) { how = a; before = m; } }
+        if (how < SAME_PHOTO) { const more = offence(children); grudge += more; resent(more); }
+        if (how < SAME_CHILDREN) {
+          met.push(before = { v: look.v, at: -Infinity });
+          if (met.length > GLANCED_MAX) met.shift();
+        }
+        if (now - before.at >= DIVE_AGAIN_MS * (1 - 0.8 * fury(grudge)) && children > (child ? child.children : 0)) child = { box, children, photo: before };
       }
       if (!asked && (wanted < WANTED || old.some((s) => s.photo && alike(s.photo, look.v) >= SAME_PHOTO))) continue;
       photos.push({ box, img, look, wanted });
     }
-    if (child) {
-      const dive = await findChild(eyes, child.box, want);
-      dived.push(child.look.v);
-      if (dived.length > GLANCED_MAX) dived.shift();
-      divedAt = now;
-      return { dive };
+    const anger = fury(grudge);
+    if (child && now - divedAt >= DIVE_REST_MS * (1 - anger)) {
+      const dive = await findChildren(eyes, child.box, swoops(child.children, anger), child.children, want);
+      child.photo.at = divedAt = now;
+      return { dive, fury: anger };
     }
     if (meal && hungry) return meal;
     photos.sort((a, b) => b.wanted - a.wanted);
@@ -153,26 +192,35 @@
     return best;
   }
 
-  // About where the child's head is: the piece of the photo that looks most like a child, then again closer in it
-  async function findChild(eyes, box, want) {
+  // Where to come down, `times` over. First about where a child's head is: the piece of the photo that looks most like
+  // a child, then again closer in it. When there are more of them, also the other pieces with a child in them, by turns.
+  async function findChildren(eyes, box, times, children, want) {
     const W = eyes.width, H = eyes.height, short = Math.min(box.w * W, box.h * H), patience = Date.now() + PATIENCE_MS;
+    const head = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h * 0.33 }), others = [];
     let area = box, best = null;
     for (const share of CHILD_SHARES) {
       const w = (short * share) / W, h = (short * share) / H;
-      const across = Math.max(3, Math.ceil((area.w - w) / (w * 0.6)) + 1), down = Math.max(3, Math.ceil((area.h - h) / (h * 0.6)) + 1);
+      const least = best ? 2 : 3; // the second time round two by two pieces cover it
+      const across = Math.max(least, Math.ceil((area.w - w) / (w * 0.6)) + 1), down = Math.max(least, Math.ceil((area.h - h) / (h * 0.6)) + 1);
       let top = null;
       for (let k = 0; k < across * down && Date.now() < patience; k++) {
         const b = { x: area.x + (area.w - w) * ((k % across) / (across - 1)), y: area.y + (area.h - h) * (Math.floor(k / across) / (down - 1)), w, h };
         const look = await brain.see(eyes.part(b, brain.SIDE, brain.SIDE));
         want(look); // gives up here if there is something else to look at by now
         const young = brain.childishness(look.v);
+        if (!best) others.push({ b, young });
         if (!top || young > top.young) top = { b, young };
       }
       if (!top) break;
       area = best = top.b;
     }
-    const at = best || box;
-    return { x: at.x + at.w / 2, y: at.y + at.h * 0.33 };
+    const spots = [head(best || box)];
+    for (const { b, young } of others.sort((a, b) => b.young - a.young)) {
+      const at = head(b);
+      if (young < 0 || spots.length >= Math.min(times, children)) break;
+      if (spots.every((s) => Math.hypot((s.x - at.x) * W, (s.y - at.y) * H) > short * 0.25)) spots.push(at);
+    }
+    return Array.from({ length: times }, (_, i) => spots[i % spots.length]);
   }
 
   // Something small in a big photo, like a ring in a picture of two people: goes over the photo piece by
@@ -321,7 +369,7 @@
     return { at: b, img: eyes.part(b, ...fitArea(w * eyes.width, h * eyes.height, CUT_AREA)) };
   }
 
-  global.MagpiePerchEyes = { choose, aim, cutOut };
+  global.MagpiePerchEyes = { choose, aim, cutOut, offence, fury, swoops };
 
   // ---- From here on, only inside the Android app ----
   const android = global.MagpiePerchAndroid;
@@ -381,10 +429,14 @@
     const eyes = screenEyes();
     const judged = (x) => { stillOn(mine); return want(x); };
     const pick = at ? await aim(eyes, at, { hungry, want: judged })
-      : await choose(eyes, { bird: JSON.parse(android.bird()), asked, hungry, dives: !calm, want: judged, seen });
+      : await choose(eyes, {
+        bird: JSON.parse(android.bird()), asked, hungry, dives: !calm, want: judged, seen,
+        grudge: await store.getSetting('childGrudge', 0) || 0,
+        resent: (more) => store.updateSetting('childGrudge', (g) => (g || 0) + more).catch((err) => console.error('grudge', err))
+      });
     stillOn(mine);
     if (!pick) return null;
-    if (pick.dive) return { dive: pick.dive };
+    if (pick.dive) return pick;
     if (pick.eat) return { eat: pick.eat, calm };
     const { img, mask } = cutOut(eyes, pick);
     const { at: roundAt, img: round } = surroundings(eyes, pick);
@@ -422,7 +474,7 @@
   }
 
   global.MagpiePerch = {
-    // { thing, sticker, calm }, { eat, calm }, { dive }, or null. When you asked and she comes back empty: { nothing: why }
+    // { thing, sticker, calm }, { eat, calm }, { dive, fury }, or null. When you asked and she comes back empty: { nothing: why }
     async look(asked, mine, at = null) {
       let found = null;
       turn = mine;

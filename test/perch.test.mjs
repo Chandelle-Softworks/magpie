@@ -132,7 +132,7 @@ test('a picture is handed to the model in its own scale', () => {
   assert.ok(Math.abs(out[0] - 1.9303) < 0.001 && Math.abs(out[out.length - 1] - 2.1459) < 0.001);
 });
 
-test('she dives at a child once a photo, and not again within a minute', async () => {
+test('she dives at a child, rests a little, and holds a grudge', async () => {
   // The salad stands for a child here
   brain.use(async (pixels) => {
     const n = pixels.length / 3;
@@ -140,10 +140,29 @@ test('she dives at a child once a photo, and not again within a minute', async (
     for (let i = 0; i < n; i++) if (pixels[n + i] - Math.max(pixels[i], pixels[2 * n + i]) > 0.5) green++;
     return new Float32Array([0, 0.05, green / n]);
   }, { size: 3, shiny: words([1, 0, 0]), dull: words([0, 1, 0]), food: words([1, 0, 0]), child: words([0, 0, 1]), grown: words([0, 1, 0]) });
-  const eyes = eyesOn(screen([{ y: 300, h: 600, salad: true }])), want = () => 0, now = 1e9;
-  assert.equal(await her.choose(eyes, { dives: false, want, now }), null, 'with less motion she leaves it');
-  assert.equal((await her.choose(eyes, { asked: true, dives: true, want, now }))?.dive, undefined, 'a tap is for fetching');
-  const { dive } = await her.choose(eyes, { dives: true, want, now });
-  assert.ok(Math.abs(dive.x - 0.5) < 0.2 && Math.abs(dive.y - 600 / H) < 0.12, JSON.stringify(dive));
-  assert.equal(await her.choose(eyes, { dives: true, want, now: now + 1e6 }), null, 'the same photo again');
+  const eyes = eyesOn(screen([{ y: 300, h: 600, salad: true }])), want = () => 0, now = 1e9, added = [];
+  const options = { dives: true, want, resent: (more) => added.push(more) };
+  assert.equal(await her.choose(eyes, { ...options, dives: false, now }), null, 'with less motion she leaves it');
+  assert.equal((await her.choose(eyes, { ...options, asked: true, now }))?.dive, undefined, 'a tap is for fetching');
+  assert.deepEqual(added, []);
+  const { dive, fury } = await her.choose(eyes, { ...options, now });
+  assert.equal(dive.length, 1);
+  assert.ok(Math.abs(dive[0].x - 0.5) < 0.2 && Math.abs(dive[0].y - 600 / H) < 0.12, JSON.stringify(dive));
+  assert.ok(fury > 0 && fury < 0.02);
+  assert.equal(await her.choose(eyes, { ...options, now: now + 20e3 }), null, 'the same photo so soon');
+  assert.ok((await her.choose(eyes, { ...options, now: now + 50e3 })).dive, 'the same photo a while later');
+  const angry = await her.choose(eyes, { ...options, grudge: 1000, now: now + 60.5e3 });
+  assert.equal(angry.dive.length, 3, 'furious, she is back sooner and comes down more often');
+  assert.deepEqual(added, [1], 'the same photo counts once');
+});
+
+test('the grudge builds slowly, and faster with more children at once', () => {
+  assert.deepEqual([1, 2, 7].map(her.offence), [1, 3, 28]);
+  assert.ok(her.fury(12) < 0.1 && her.fury(150) > 0.6 && her.fury(1e6) <= 1);
+  assert.deepEqual([[1, 0], [2, 0], [7, 0], [1, 1], [2, 1], [7, 1]].map(([n, anger]) => her.swoops(n, anger)), [1, 1, 3, 3, 4, 5]);
+});
+
+test('she tells one child from two from a crowd', () => {
+  brain.use(async () => null, { size: 3, shiny: '', dull: '', food: '', child: '', grown: '', count: words([1, 0, 0, 0, 1, 0, 0, 0, 1]) });
+  assert.deepEqual([[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((v) => brain.headcount(Float32Array.from(v))), [1, 2, 7]);
 });
