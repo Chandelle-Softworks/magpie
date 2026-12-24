@@ -13,7 +13,18 @@ Add-Type -Namespace T -Name U -MemberDefinition @'
 $null = [T.U]::SetProcessDPIAware()
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "Resolution stays: $_" }
 Start-Sleep 2
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += ' --remote-debugging-port=9333' # for ask.mjs
+# There is no child here to dive at, so in this copy of the app the second time you ask she is told that she saw one, where the ring is
+$copy = "$PSScriptRoot\..\..\dist\windows\Tried"
+Copy-Item (Split-Path $App) $copy -Recurse
+$App = "$copy\Magpie.exe"
+Add-Content "$copy\bridge.js" @'
+
+if (location.pathname.endsWith('/perch.html')) addEventListener('load', () => {
+  const look = MagpiePerch.look;
+  let asks = 0;
+  MagpiePerch.look = async (asked, mine, at) => asked && ++asks === 2 ? MagpiePerchAndroid.saw(JSON.stringify({ dive: { x: 0.283, y: 0.31 } }), mine) : look(asked, mine, at);
+});
+'@
 $log = "$env:LOCALAPPDATA\Magpie\log.txt"
 $script:n = 0
 function Get-Picture($name) {
@@ -66,9 +77,6 @@ try {
   Start-Sleep 6
   Get-Picture 'back'
 
-  # There is no child here, so she is told that she saw one, where the ring is
-  node "$PSScriptRoot\ask.mjs" perch.html "(() => { const look = MagpiePerch.look; MagpiePerch.look = async (asked, mine) => { MagpiePerch.look = look; MagpiePerchAndroid.saw(JSON.stringify({ dive: { x: 0.283, y: 0.31 } }), mine); }; return 'told'; })()" told
-  if ($LASTEXITCODE) { throw 'She can not be told' }
   Send-Click $herX $herY
   Start-Sleep -Milliseconds 1500
   Send-Click $herX $herY     # her own pick
