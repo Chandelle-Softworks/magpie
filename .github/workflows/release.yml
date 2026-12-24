@@ -93,6 +93,13 @@ jobs:
       - name: Install, update, remove
         shell: pwsh
         run: windows/test/setup.ps1
+      # By hand, after a release: does an installed copy get it?
+      - name: Update from the published release
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --enable-unsafe-swiftshader
+        run: windows/test/update.ps1
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v4

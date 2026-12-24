@@ -1,9 +1,9 @@
 # Builds the Windows app into dist\windows\Magpie, and its installer where Inno Setup 6 is around.
 # Needs nothing but Windows: the C# compiler is the one in the .NET Framework, which knows C# 5.
-param([string]$Out = "$PSScriptRoot\..\dist\windows")
+param([string]$Out = "$PSScriptRoot\..\dist\windows", [string]$Version)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
-$version = [regex]::Match((Get-Content "$repo\web\index.html" -Raw), 'v(\d+\.\d+\.\d+)').Groups[1].Value
+if (-not $Version) { $Version = [regex]::Match((Get-Content "$repo\web\index.html" -Raw), 'v(\d+\.\d+\.\d+)').Groups[1].Value }
 $webview = '1.0.4402.50'
 $webviewHash = 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
 
