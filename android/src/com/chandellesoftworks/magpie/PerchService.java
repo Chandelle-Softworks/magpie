@@ -890,7 +890,7 @@ public class PerchService extends Service implements BirdView.Listener {
         }
     }
 
-    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, null, or { nothing: why } if you asked. */
+    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, { dive: point }, null, or { nothing: why } if you asked. */
     private void saw(JSONObject found) {
         if (!looking) return; // she had been given up on
         main.removeCallbacks(lost);
@@ -904,7 +904,7 @@ public class PerchService extends Service implements BirdView.Listener {
         ponder(false);
         lookEnded = SystemClock.uptimeMillis();
         lookTook = lookEnded - lookBegan;
-        Log.i("Magpie", "Looked for " + lookTook + " ms" + (found == null ? "" : found.has("nothing") ? ", nothing: " + found.optString("nothing") : ", took something"));
+        Log.i("Magpie", "Looked for " + lookTook + " ms" + (found == null ? "" : found.has("nothing") ? ", nothing: " + found.optString("nothing") : found.has("dive") ? ", diving at a child" : ", took something"));
         if (nestOpen || dragging || leaving || !seeing) return;
         if (found == null) return;
         if (found.has("nothing")) {
@@ -912,6 +912,11 @@ public class PerchService extends Service implements BirdView.Listener {
             return;
         }
         try {
+            if (found.has("dive")) {
+                JSONObject child = found.getJSONObject("dive");
+                fly("dive(%.1f,%.1f)", child.getDouble("x") * screenW / dp, child.getDouble("y") * screenH / dp);
+                return;
+            }
             if (found.has("eat")) {
                 JSONObject food = found.getJSONObject("eat");
                 fly("eat(%.1f,%.1f,%b)", (food.getDouble("x") + food.getDouble("w") / 2) * screenW / dp,

@@ -9,6 +9,9 @@
   const GLANCE_AREA = 156 * 156;   // each photo, at the size the live camera preview uses
   const CUT_AREA = 520 * 520;      // the one she takes
   const FOOD = 1;                  // a photo this much more like food than anything else is food
+  const CHILD = 1;                 // and this much more like a child than anything else, a child
+  const DIVE_REST_MS = 60 * 1000;  // from one dive to the next
+  const CHILD_SHARES = [0.6, 0.38]; // looking for the child in a photo: pieces of this much of its short side
   const WANTED = 0.5;
   const MAX_CUT_OFF = 0.14;        // on her own she leaves things that run off their photo
   const SAME_PHOTO = 0.9;          // looks this close are the same photo, even half scrolled away
@@ -53,19 +56,23 @@
     return look;
   }
 
+  const dived = [];                // the photos she has dived at, as she sees them
+  let divedAt = -Infinity;
+
   // The best thing on the screen, or null.
   // eyes.whole(width) gives the whole screen; eyes.part(box, w, h) gives a piece of it at w by h
   // (boxes are shares of the screen). bird = where she sits, so she does not steal herself.
   // asked = you tapped her: then she takes the best there is, wanted or not, seen before or not.
   // Asked with food on the screen, she eats: { eat: box }. Hungry, that comes before anything shiny.
-  async function choose(eyes, { bird = null, asked = false, hungry = false, want, seen = [], now = Date.now() }) {
+  // On her own she also dives at a child, like a magpie that has a nest to guard: { dive: { x, y } }, once a photo.
+  async function choose(eyes, { bird = null, asked = false, hungry = false, dives = false, want, seen = [], now = Date.now() }) {
     // On her own she takes one thing from a photo, and does not come back to that photo or that thing
     const old = asked ? [] : seen.filter((s) => !s.until || s.until > now);
     const small = eyes.whole(SCREEN_WIDTH);
     const ignore = bird ? [{ x: bird.x * small.width, y: bird.y * small.height, w: bird.w * small.width, h: bird.h * small.height }] : [];
 
     // First which photos have something she would want in them at all
-    let photos = [], meal = null;
+    let photos = [], meal = null, child = null;
     for (const p of feed.findPanels(small, ignore)) {
       const box = { x: p.x / small.width, y: p.y / small.height, w: p.w / small.width, h: p.h / small.height };
       const [w, h] = fitArea(box.w * eyes.width, box.h * eyes.height, GLANCE_AREA);
@@ -73,8 +80,19 @@
       const look = await lookAtPhoto(eyes, box, img), wanted = want(look);
       const tasty = asked ? brain.tastiness(look.v) : 0;
       if (tasty > (meal ? meal.tasty : FOOD)) meal = { eat: box, tasty };
+      if (dives && !asked && now - divedAt >= DIVE_REST_MS && !dived.some((v) => alike(v, look.v) >= SAME_PHOTO)) {
+        const young = brain.childishness(look.v);
+        if (young > (child ? child.young : CHILD)) child = { box, look, young };
+      }
       if (!asked && (wanted < WANTED || old.some((s) => s.photo && alike(s.photo, look.v) >= SAME_PHOTO))) continue;
       photos.push({ box, img, look, wanted });
+    }
+    if (child) {
+      const dive = await findChild(eyes, child.box, want);
+      dived.push(child.look.v);
+      if (dived.length > GLANCED_MAX) dived.shift();
+      divedAt = now;
+      return { dive };
     }
     if (meal && hungry) return meal;
     photos.sort((a, b) => b.wanted - a.wanted);
@@ -133,6 +151,28 @@
       }
     }
     return best;
+  }
+
+  // About where the child's head is: the piece of the photo that looks most like a child, then again closer in it
+  async function findChild(eyes, box, want) {
+    const W = eyes.width, H = eyes.height, short = Math.min(box.w * W, box.h * H), patience = Date.now() + PATIENCE_MS;
+    let area = box, best = null;
+    for (const share of CHILD_SHARES) {
+      const w = (short * share) / W, h = (short * share) / H;
+      const across = Math.max(3, Math.ceil((area.w - w) / (w * 0.6)) + 1), down = Math.max(3, Math.ceil((area.h - h) / (h * 0.6)) + 1);
+      let top = null;
+      for (let k = 0; k < across * down && Date.now() < patience; k++) {
+        const b = { x: area.x + (area.w - w) * ((k % across) / (across - 1)), y: area.y + (area.h - h) * (Math.floor(k / across) / (down - 1)), w, h };
+        const look = await brain.see(eyes.part(b, brain.SIDE, brain.SIDE));
+        want(look); // gives up here if there is something else to look at by now
+        const young = brain.childishness(look.v);
+        if (!top || young > top.young) top = { b, young };
+      }
+      if (!top) break;
+      area = best = top.b;
+    }
+    const at = best || box;
+    return { x: at.x + at.w / 2, y: at.y + at.h * 0.33 };
   }
 
   // Something small in a big photo, like a ring in a picture of two people: goes over the photo piece by
@@ -335,15 +375,16 @@
 
   // at = where you pointed, as shares of the screen, or null
   async function look(asked, mine, at) {
+    const calm = Boolean(await store.getSetting('reduceMotion', false));
     const hungry = taste.hungry(await tasteNow());
     if (!seen) seen = await store.getSetting('perchSeen', []);
     const eyes = screenEyes();
     const judged = (x) => { stillOn(mine); return want(x); };
     const pick = at ? await aim(eyes, at, { hungry, want: judged })
-      : await choose(eyes, { bird: JSON.parse(android.bird()), asked, hungry, want: judged, seen });
+      : await choose(eyes, { bird: JSON.parse(android.bird()), asked, hungry, dives: !calm, want: judged, seen });
     stillOn(mine);
     if (!pick) return null;
-    const calm = Boolean(await store.getSetting('reduceMotion', false));
+    if (pick.dive) return { dive: pick.dive };
     if (pick.eat) return { eat: pick.eat, calm };
     const { img, mask } = cutOut(eyes, pick);
     const { at: roundAt, img: round } = surroundings(eyes, pick);
@@ -381,7 +422,7 @@
   }
 
   global.MagpiePerch = {
-    // { thing, sticker, calm }, { eat, calm }, or null. When you asked and she comes back empty: { nothing: why }
+    // { thing, sticker, calm }, { eat, calm }, { dive }, or null. When you asked and she comes back empty: { nothing: why }
     async look(asked, mine, at = null) {
       let found = null;
       turn = mine;

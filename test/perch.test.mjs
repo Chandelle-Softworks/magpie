@@ -131,3 +131,19 @@ test('a picture is handed to the model in its own scale', () => {
   assert.equal(out.length, 3 * 224 * 224);
   assert.ok(Math.abs(out[0] - 1.9303) < 0.001 && Math.abs(out[out.length - 1] - 2.1459) < 0.001);
 });
+
+test('she dives at a child once a photo, and not again within a minute', async () => {
+  // The salad stands for a child here
+  brain.use(async (pixels) => {
+    const n = pixels.length / 3;
+    let green = 0;
+    for (let i = 0; i < n; i++) if (pixels[n + i] - Math.max(pixels[i], pixels[2 * n + i]) > 0.5) green++;
+    return new Float32Array([0, 0.05, green / n]);
+  }, { size: 3, shiny: words([1, 0, 0]), dull: words([0, 1, 0]), food: words([1, 0, 0]), child: words([0, 0, 1]), grown: words([0, 1, 0]) });
+  const eyes = eyesOn(screen([{ y: 300, h: 600, salad: true }])), want = () => 0, now = 1e9;
+  assert.equal(await her.choose(eyes, { dives: false, want, now }), null, 'with less motion she leaves it');
+  assert.equal((await her.choose(eyes, { asked: true, dives: true, want, now }))?.dive, undefined, 'a tap is for fetching');
+  const { dive } = await her.choose(eyes, { dives: true, want, now });
+  assert.ok(Math.abs(dive.x - 0.5) < 0.2 && Math.abs(dive.y - 600 / H) < 0.12, JSON.stringify(dive));
+  assert.equal(await her.choose(eyes, { dives: true, want, now: now + 1e6 }), null, 'the same photo again');
+});

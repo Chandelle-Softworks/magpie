@@ -6,7 +6,7 @@ import vm from 'node:vm';
 
 const context = vm.createContext({ console });
 vm.runInContext(readFileSync(fileURLToPath(new URL('../web/perch-bird.js', import.meta.url)), 'utf8'), context);
-const { VIEW, SPOT, seat, wings, across, follow, sticker, gripOf, wood } = context.MagpieOverSums;
+const { VIEW, SPOT, seat, wings, across, follow, sticker, gripOf, wood, dive } = context.MagpieOverSums;
 
 function picture(w, h, solid) {
   const data = new Uint8ClampedArray(w * h * 4);
@@ -63,4 +63,16 @@ test('the branch is solid right under her feet and ends before the edge of its p
   assert.equal(alpha(52, 7), 0);
   assert.equal(alpha(87, 11), 0);
   assert.ok(alpha(0, 11) > 200, 'it comes in from the edge of the screen');
+});
+
+test('a dive comes down past the point, never through it, and goes up on the other side', () => {
+  const screen = { w: 411, h: 914 };
+  for (const at of [{ x: 200, y: 400 }, { x: 30, y: 120 }, { x: 390, y: 880 }]) for (const side of [-1, 1]) {
+    const path = Array.from({ length: 101 }, (_, i) => dive(at, side, screen, i / 100)), low = path.reduce((a, b) => (b.y > a.y ? b : a));
+    assert.ok(low.y < at.y - 20 && low.y > at.y - 50, `${low.y} over ${at.y}`);
+    assert.ok(Math.abs(low.x - at.x) < 12);
+    assert.ok(Math.sign(path[0].x - at.x) === side && Math.sign(path[100].x - at.x) === -side);
+    assert.ok(path[0].y < low.y - 80 && path[100].y < low.y - 40);
+    for (let i = 1; i < path.length; i++) assert.ok(Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y) < 30, 'no jumps');
+  }
 });

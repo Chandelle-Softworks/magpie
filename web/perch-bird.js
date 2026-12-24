@@ -17,6 +17,8 @@
   const STICKER_PAD = 16;           // empty border cutter.js leaves round a sticker, in its own pixels
   const SETTLE = 0.09;              // seconds in which the window catches up with her after take-off
   const WOOD = { w: 88, h: 30, stand: 52, top: 9 }; // the branch, in dp; she stands 52 dp from the edge
+  const CLEAR = 34;                 // her middle passes this far above what she dives at: a near miss
+  const DIVE_MS = 1150;
   const OUTSIDE = 150;              // this far past the edge she is out of sight
 
   /* ---------- sums, tested without a screen ---------- */
@@ -90,7 +92,15 @@
     return out;
   }
 
-  global.MagpieOverSums = { VIEW, SPOT, seat, wings, across, follow, sticker, gripOf, wood };
+  // A dive at a point: from `side` of it (-1 is left) and above, down past it and up again on the other side.
+  // `t` runs from 0 to 1, and from a standstill she gets faster and faster. She is lowest a little over halfway.
+  function dive(at, side, screen, t) {
+    const u = 2 * Math.pow(t, 1.5) - 1, room = Math.max(60, side < 0 ? at.x - 40 : screen.w - 40 - at.x), out = Math.max(60, side < 0 ? screen.w - 40 - at.x : at.x - 40);
+    const high = Math.min(Math.max(90, at.y - 70), screen.h * 0.36), low = at.y - CLEAR;
+    return u < 0 ? { x: at.x - side * u * Math.min(170, room), y: low - high * u * u } : { x: at.x - side * u * Math.min(170, out), y: low - high * 0.6 * u * u };
+  }
+
+  global.MagpieOverSums = { VIEW, SPOT, seat, wings, across, follow, sticker, gripOf, wood, dive };
 
   // ---- From here on, only inside the Android app ----
   const android = global.MagpieBirdAndroid;
@@ -225,6 +235,25 @@
         if (!(await bird.eat({ x, y }, { pecks: 4 })) || !mine()) return false;
         android.ate();
         return land();
+      });
+    },
+
+    // Up, down at it as if she meant it, and away again at the last moment
+    dive(x, y) {
+      errand('dive', async (mine) => {
+        const at = { x, y }, side = bird.where().body.x < x ? -1 : 1, top = dive(at, side, screen, 0);
+        bird.lookAt(at);
+        if (!(await bird.flyTo(top, { near: 24 })) || !mine()) return false;
+        bird.lookAt(null);
+        const began = performance.now();
+        await new Promise((over) => {
+          bird.drive(() => {
+            const t = Math.min(1, (performance.now() - began) / DIVE_MS);
+            if (t === 1) setTimeout(over);
+            return dive(at, side, screen, t);
+          }).then(over);
+        });
+        return mine() && land();
       });
     },
 
