@@ -36,6 +36,7 @@ function phone(mine, cloud) {
   };
   runInNewContext(source, { window, MagpieStore, setTimeout, clearTimeout, location: { reload() { p.calls.push('reload'); } } });
   p.api = window.MagpieCloud;
+  p.window = window;
   return p;
 }
 const saved = (...finds) => JSON.stringify({ format: 'magpie-nest-bundle', nests: [{ id: 'n1', name: 'Old name' }, { id: 'n2', name: 'Other' }], finds });
@@ -85,4 +86,37 @@ test('Google Drive uses the picker and says when the file landed on the phone', 
   assert.deepEqual(p.calls, ['pick Google Drive']);
   assert.equal(res.onPhone, true);
   assert.equal(res.provider, 'This phone');
+});
+
+// As windows/src/Nest.cs does it: the file may be written over only as it was when the nest last took it in
+function pc(mine, cloud) {
+  const p = phone(mine, cloud), a = p.window.MagpieAndroid, write = a.writeCloudBackup;
+  let read = null;
+  Object.assign(p, { linked: true, synced: 1, seen: cloud });
+  const from = a.readCloudBackup;
+  a.readCloudBackup = () => { read = p.cloud; from(); };
+  a.cloudBackupTaken = () => { p.seen = read; };
+  a.writeCloudBackup = (json) => { if (p.cloud !== p.seen) { p.answer({ ok: false, stale: true, error: 'changed' }); return; } write(json); p.seen = json; };
+  return p;
+}
+
+test('a PC takes in what the phone wrote since, pieces of the nest included, before it writes', async () => {
+  const p = pc([{ id: 'key', updatedAt: 1 }], saved());
+  p.nests.get('n1').pieces = [{ id: 'twig', x: 1 }];
+  p.cloud = JSON.stringify({ format: 'magpie-nest-bundle', nests: [{ id: 'n1', name: 'Old name', pieces: [{ id: 'twig', x: 9 }, { id: 'feather', x: 2 }] }], finds: [{ id: 'coin', updatedAt: 1 }] });
+  assert.equal((await p.api.backupNow(true)).ok, true);
+  const now = JSON.parse(p.cloud);
+  assert.deepEqual(now.finds.map((f) => f.id).sort(), ['coin', 'key']);
+  assert.deepEqual(now.nests[0], { id: 'n1', name: 'Mine', pieces: [{ id: 'twig', x: 1 }, { id: 'feather', x: 2 }] });
+});
+
+test('a PC never writes over a changed backup it could not take in, however often it tries', async () => {
+  const p = pc([{ id: 'key', updatedAt: 1 }], saved());
+  for (const broken of ['{"half":', '{"format":"something else"}']) {
+    p.cloud = broken;
+    for (let i = 0; i < 3; i++) assert.equal((await p.api.backupNow(true)).ok, false);
+    assert.equal((await p.api.restoreFromLinked()).ok, false);
+    assert.equal((await p.api.backupNow(true)).ok, false);
+    assert.equal(p.cloud, broken);
+  }
 });

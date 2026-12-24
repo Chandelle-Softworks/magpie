@@ -33,7 +33,7 @@
     const nest = windows.hostObjects.sync.nest;
     window.MagpieAndroid = {
       ...tell(['startPerch', 'stopPerch', 'setPerchAuto', 'setSounds', 'shareImage', 'exportNestFile', 'signInToOneDrive',
-        'installUpdate', 'pickNewCloudBackupFile', 'linkExistingCloudBackupFile', 'writeCloudBackup', 'readCloudBackup', 'unlinkCloudBackup']),
+        'installUpdate', 'pickNewCloudBackupFile', 'linkExistingCloudBackupFile', 'writeCloudBackup', 'readCloudBackup', 'cloudBackupTaken', 'unlinkCloudBackup']),
       perchStatus: () => nest.PerchStatus(),
       getCloudBackupStatus: () => nest.BackupStatus()
     };

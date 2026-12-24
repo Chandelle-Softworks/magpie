@@ -137,6 +137,7 @@ namespace Magpie
                 case "linkExistingCloudBackupFile": PickOld((string)a[0]); break;
                 case "writeCloudBackup": Work(() => Backup.Write((string)a[0])); break;
                 case "readCloudBackup": Work(Backup.Read); break;
+                case "cloudBackupTaken": Backup.Taken(); break;
                 case "unlinkCloudBackup": Backup.Unlink(); break;
             }
         }
@@ -253,14 +254,20 @@ namespace Magpie
             Settings.Set("backupSynced", (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds);
         }
 
+        static string read = "";    // the file as it was when the nest last asked for it
+
+        /// <summary>What was read is in the nest now, so that file may be written over. Until then it may not: it could be one nobody can read.</summary>
+        public static void Taken() { if (read != "") Synced(read); read = ""; }
+
         public static Dictionary<string, object> Read()
         {
             if (At == "") return new Dictionary<string, object> { { "ok", false }, { "unlinked", true } };
             string stamp = Stamp(At);
+            read = "";
             Dictionary<string, object> answer;
             if (stamp == "none") { Settings.Set("backupSeen", stamp); answer = Yes(); answer["empty"] = true; return answer; }
             string text = File.ReadAllText(At, Encoding.UTF8);
-            Synced(stamp);
+            read = stamp;
             answer = Yes();
             answer["content"] = text;
             return answer;

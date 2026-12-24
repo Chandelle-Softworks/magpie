@@ -49,12 +49,12 @@
       try {
         const bundle = JSON.parse(cloud.content);
         const mine = new Map((await MagpieStore.getAllFinds()).map((f) => [f.id, f]));
-        const nests = new Set((await MagpieStore.getAllNests()).map((n) => n.id));
+        const nests = new Map((await MagpieStore.getAllNests()).map((n) => [n.id, n]));
         if (Array.isArray(bundle.finds)) {
           bundle.finds = bundle.finds.filter((f) => !mine.has(f.id) || (f.updatedAt || 0) > (mine.get(f.id).updatedAt || 0));
         }
-        if (Array.isArray(bundle.nests)) bundle.nests = bundle.nests.filter((n) => !nests.has(n.id));
-        finds = (await MagpieStore.importAll(bundle)).finds;
+        if (Array.isArray(bundle.nests)) bundle.nests = bundle.nests.map((n) => joined(nests.get(n.id), n));
+        finds = (await takeIn(bundle)).finds;
       } catch (err) {
         return { ok: false, error: `Couldn’t read the backup already in OneDrive, so it was left alone. ${err.message || ''}`.trim() };
       }
@@ -62,6 +62,20 @@
     const json = JSON.stringify(await MagpieStore.exportAll());
     const saved = await callAndroidAsync(() => window.MagpieAndroid.writeCloudBackup(json));
     return saved.ok ? { ...saved, provider: 'OneDrive', finds } : saved;
+  }
+
+  // A nest both have stays as it is here, and gets what was built into it elsewhere
+  function joined(here, there) {
+    if (!here) return there;
+    const mine = here.pieces || [], ids = new Set(mine.map((p) => p.id)), more = (there.pieces || []).filter((p) => !ids.has(p.id));
+    return more.length ? { ...here, pieces: [...mine, ...more] } : here;
+  }
+
+  // Windows only writes over a backup once it is told that what was in it is safely in the nest
+  async function takeIn(bundle) {
+    const imported = await MagpieStore.importAll(bundle);
+    window.MagpieAndroid.cloudBackupTaken?.();
+    return imported;
   }
 
   function callAndroidAsync(invoker) {
@@ -199,7 +213,7 @@
       const res = await callAndroidAsync(() => window.MagpieAndroid.linkExistingCloudBackupFile(providerHint));
       if (!res.ok || !res.content) return res;
       try {
-        const imported = await MagpieStore.importAll(JSON.parse(res.content));
+        const imported = await takeIn(JSON.parse(res.content));
         return { ok: true, ...imported, fileName: res.fileName, provider: res.providerLabel || providerHint };
       } catch (err) {
         return { ok: false, error: err.message || 'Not a valid Magpie backup file.' };
@@ -281,7 +295,7 @@
       if (res.empty) return { ok: false, error: 'The backup is no longer in OneDrive. Tap Back up now to save a new one.' };
       if (!res.ok || !res.content) return res;
       try {
-        const imported = await MagpieStore.importAll(JSON.parse(res.content));
+        const imported = await takeIn(JSON.parse(res.content));
         return { ok: true, ...imported };
       } catch (err) {
         return { ok: false, error: err.message || 'Not a valid Magpie backup file.' };
