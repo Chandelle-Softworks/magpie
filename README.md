@@ -38,7 +38,7 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
 - **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.
 - **`web/bird/`** — The 3D magpie every screen shares. `model.js` is her body, `magpie3d.js` moves her (how to drive her is at the top of that file), `three.min.js` is three.js r160 (MIT). `test/bench/bird.html` shows her on her own.
 - **`web/sounds.js`** — What she sounds like: real recordings in `web/sounds/` (sources and licenses in its README). It listens for the window event `magpie`, `{ detail: { name, ...} }`, with the bird’s own event names. `Voice.java` does her calls over other apps. Silent mode, or the switch in Settings, keeps her quiet; over other apps so does music or a video.
-- **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and releases the APK and the Windows installer on `v*` tags. How they are built, tested, signed and published is in `release.json`, which [release-kit](https://github.com/Chandelle-Softworks/release-kit) reads, on GitHub or on a PC.
+- **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages, and builds and tests the APK and the Windows installer; on `v*` tags a PC then signs and releases them. How they are built, tested, signed and published is in `release.json`, which [release-kit](https://github.com/Chandelle-Softworks/release-kit) reads, on GitHub or on a PC.
 
 ## Running locally
 
@@ -61,7 +61,7 @@ The installed app reads `magpie/latest.json` in the public [chandelle-releases](
 
 The Windows app reads the same file and shows the same button; it installs only when you click it.
 
-A tag makes a release here, then the workflow copies the APK and the Windows installer to chandelle-releases and updates `latest.json`, which is when phones and PCs get them. That needs the `CHANDELLE_RELEASES_TOKEN` secret (write access to chandelle-releases only). When GitHub Actions is not running, release-kit does all of it from a PC: `node release.mjs local all magpie`.
+A tag makes GitHub build and test both apps. Josiah's PC then fetches that build, has Nutcracker sign the APK, makes the release here, copies both files to chandelle-releases and updates `latest.json`, which is when phones and PCs get them. The PC looks every 10 minutes while it is awake (`node release.mjs local schedule magpie` in release-kit starts that). When GitHub Actions is not running, release-kit does all of it from a PC: `node release.mjs local all magpie`.
 
 The newest APK is always at https://github.com/Chandelle-Softworks/chandelle-releases/releases/download/magpie-latest/Magpie.apk. Versions 0.8.0 to 0.10.0 read this repo's latest release instead, so they stop seeing updates once this repo is private.
 
@@ -69,8 +69,8 @@ The newest APK is always at https://github.com/Chandelle-Softworks/chandelle-rel
 
 Android installs an update over an existing app only when both APKs are signed with the same key. Every release is signed with one permanent Magpie release key, so updates install in place.
 
-- The key is not in this repository. GitHub has it in two Actions secrets: `MAGPIE_KEYSTORE_BASE64` (the PKCS12 keystore, base64) and `MAGPIE_KEYSTORE_PASSWORD`. The copy in Nutcracker, named in `release.json`, signs releases made on a PC.
+- The key is not in this repository. It stays inside Nutcracker, as the entry named in `release.json`, which signs without handing it out. The workflow does not use a key.
 - The certificate SHA-256 is in `release.json`. A key with any other certificate is refused, and so is a signed APK that does not verify with it.
-- Without the key, `node release.mjs sign --throwaway` signs with a throwaway one, and that APK cannot update a released install. A tagged release fails instead of falling back.
+- Without the key, `node release.mjs sign --throwaway` signs with a throwaway one, and that APK cannot update a released install. Builds of pull requests and of main are signed that way. A version tag's build is left unsigned for the PC.
 - Raise `android:versionCode` in `android/AndroidManifest.xml` with every release. Android refuses to install a lower version code over a higher one.
 - Keep the key safe. If it is lost, everyone has to uninstall and reinstall once more.

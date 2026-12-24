@@ -13,7 +13,7 @@
     "label": "Magpie for Android (APK)",
     "permanent": "Magpie.apk",
     "certificate": "737a54fa32ab72f18359f4b3642c285807a34c248aa0d6b608fea2075e9c9b2b",
-    "nutcracker": { "key": 9456926, "password": 1750515 }
+    "nutcracker": { "sign": 8827551 }
   },
   "windows": {
     "build": "pwsh -NoProfile -File windows/build.ps1",

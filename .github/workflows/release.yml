@@ -31,19 +31,14 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v4
 
-  # Build, test, sign, publish: release.json says how, and release-kit does it, here and on the ThinkPad alike.
+  # Build and test. The signing key stays in Nutcracker, which GitHub cannot reach, so Josiah's PC signs and publishes
+  # what a version tag built here (release-kit's `local watch`). release.json says how.
   # Josiah, Dec 22, 2026: Magpie publishes automatically. Phones, PCs and the permanent link follow chandelle-releases.
   release:
     uses: Chandelle-Softworks/release-kit/.github/workflows/release.yml@v1
     with:
       android: true
       windows: true
-    secrets:
-      ANDROID_SIGNING_KEY: ${{ secrets.MAGPIE_KEYSTORE_BASE64 }}
-      ANDROID_SIGNING_PASSWORD: ${{ secrets.MAGPIE_KEYSTORE_PASSWORD }}
-      CHANDELLE_RELEASES_TOKEN: ${{ secrets.CHANDELLE_RELEASES_TOKEN }}
-      PLANNER_CLIENT_ID: ${{ secrets.PLANNER_CLIENT_ID }}
-      PLANNER_CLIENT_SECRET: ${{ secrets.PLANNER_CLIENT_SECRET }}
 
   # By hand, after a release: does an installed copy get it?
   update-check:
