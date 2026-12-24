@@ -49,6 +49,7 @@ test('flung things wait outside the backup, the oldest going first', async () =>
   assert.equal(JSON.stringify(backup).includes('later'), false);
   await S.setSetting('taste', T.teach(null, 'b', 'dropped', look, 2).taste);
   await S.importAll(backup);
+  assert.equal(await S.getSetting('childGrudge'), 40);
   assert.equal((await S.getSetting('taste')).lessons.map((l) => l.id).join(), 'a,b');
   await S.importAll({ ...backup, taste: undefined });
   assert.equal((await S.getSetting('taste')).lessons.length, 2);
