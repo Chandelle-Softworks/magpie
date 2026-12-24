@@ -13,8 +13,8 @@ import android.widget.Toast;
 
 /**
  * Nothing to see: asks Android for what the magpie needs to go out, one thing after the other, then
- * hands over to PerchService. Also what a tap on her opens when she has dozed off, because Android
- * asks before every time an app may see the screen.
+ * hands over to PerchService. Also what a tap on her opens when the one app she may see is not in front,
+ * because Android asks before every time an app may see the screen.
  */
 public class PerchActivity extends Activity {
     private static final int REQ_OVERLAY = 1;
