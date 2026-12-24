@@ -130,7 +130,7 @@ html, body {
 .stage { container-type: size; }
 .nest-canvas {
   flex: 1; position: relative; overflow: hidden; touch-action: none;
-  width: 100%; max-width: max(420px, 112cqh); align-self: center;
+  width: 100%; max-width: max(420px, 88cqh); align-self: center;
 }
 
 .nest-environment {

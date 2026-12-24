@@ -96,7 +96,7 @@ namespace Magpie
             string on = Settings.Get("screen", "");
             screen = Array.Find(Screen.AllScreens, s => s.DeviceName == on) ?? Screen.PrimaryScreen;
             dp = Win.Scale(screen.Bounds.Location);
-            eyes = new Eyes(this);
+            eyes = new Eyes(() => looking || flying || carrying || nestOpen);
             bird = new Glass(new Rectangle(screen.Bounds.Left, screen.Bounds.Top, (int)(View * dp), (int)(View * dp)));
             bird.Page.Says += BirdSaid;
             bird.Page.Lost += () => { birdReady = false; bird.Page.Reload(); };
@@ -422,27 +422,6 @@ namespace Magpie
                     else App.Nest.PerchChanged(null);
                     GoneYet();
                     break;
-            }
-        }
-
-        /// <summary>What that page may ask for at once.</summary>
-        [ComVisible(true), ClassInterface(ClassInterfaceType.AutoDual)]
-        public sealed class Eyes
-        {
-            readonly Perch her;
-            internal byte[] Frame = new byte[4];
-            internal int FrameW = 1, FrameH = 1;
-            internal string Box = "null";
-            internal Eyes(Perch p) { her = p; }
-
-            public string Screen() { return Json.Text(new Dictionary<string, object> { { "width", FrameW }, { "height", FrameH } }); }
-            public string Bird() { return Box; }
-            /// <summary>True while her head is needed for something else than catching up on old finds.</summary>
-            public bool Busy() { return her.looking || her.flying || her.carrying || her.nestOpen; }
-            /// <summary>A piece of the screen, as shares of it, at another size: base64 RGBA.</summary>
-            public string Pixels(double x, double y, double w, double h, int outW, int outH)
-            {
-                return Convert.ToBase64String(Magpie.Pixels.Piece(Frame, FrameW, FrameH, x * FrameW, y * FrameH, w * FrameW, h * FrameH, outW, outH));
             }
         }
 
@@ -840,6 +819,27 @@ namespace Magpie
             hush.Off();
             if (bubble != null) bubble.Dispose();
             bubble = null;
+        }
+    }
+
+    /// <summary>What the page she thinks in may ask for at once.</summary>
+    [ComVisible(true), ClassInterface(ClassInterfaceType.AutoDual)]
+    public sealed class Eyes
+    {
+        readonly Func<bool> busy;
+        internal byte[] Frame = new byte[4];
+        internal int FrameW = 1, FrameH = 1;
+        internal string Box = "null";
+        internal Eyes(Func<bool> busy) { this.busy = busy; }
+
+        public string Screen() { return Json.Text(new Dictionary<string, object> { { "width", FrameW }, { "height", FrameH } }); }
+        public string Bird() { return Box; }
+        /// <summary>True while her head is needed for something else than catching up on old finds.</summary>
+        public bool Busy() { return busy(); }
+        /// <summary>A piece of the screen, as shares of it, at another size: base64 RGBA.</summary>
+        public string Pixels(double x, double y, double w, double h, int outW, int outH)
+        {
+            return Convert.ToBase64String(Magpie.Pixels.Piece(Frame, FrameW, FrameH, x * FrameW, y * FrameH, w * FrameW, h * FrameH, outW, outH));
         }
     }
 }

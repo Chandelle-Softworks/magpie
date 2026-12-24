@@ -121,13 +121,6 @@ namespace Magpie
 
         // ---- What the page asks for ----
 
-        [ComVisible(true), ClassInterface(ClassInterfaceType.AutoDual)]
-        public sealed class Answers
-        {
-            public string PerchStatus() { return Json.Text(new Dictionary<string, object> { { "out", App.Bird != null }, { "auto", Settings.Get("auto", true) } }); }
-            public string BackupStatus() { return Json.Text(Backup.Status()); }
-        }
-
         void Said(string what, object[] a)
         {
             switch (what)
@@ -185,6 +178,14 @@ namespace Magpie
             }
             Work(Backup.Read);
         }
+    }
+
+    /// <summary>What the nest's page wants to know at once. Pages only reach classes that anybody may see.</summary>
+    [ComVisible(true), ClassInterface(ClassInterfaceType.AutoDual)]
+    public sealed class Answers
+    {
+        public string PerchStatus() { return Json.Text(new Dictionary<string, object> { { "out", App.Bird != null }, { "auto", Settings.Get("auto", true) } }); }
+        public string BackupStatus() { return Json.Text(Backup.Status()); }
     }
 
     /// <summary>

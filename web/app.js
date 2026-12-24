@@ -376,7 +376,7 @@
     const canvas = $('nest-canvas'), width = canvas.clientWidth || viewed?.width || window.innerWidth, page = canvas.clientHeight || viewed?.page || window.innerHeight - 160;
     const solid = Boolean(nest3d), height = solid && page > width ? Math.min(page * LONGER, width * LONGEST) : page;
     if (!viewed || viewed.width !== width || viewed.page !== page || viewed.yaw !== (solid ? nestTurn : 0) || viewed.solid !== solid) {
-      viewed = MagpieNest3D.viewOf(solid ? { width, height, page, yaw: nestTurn, rim: MagpieNest.rimShape(width, height) } : { width, height, tilt: 0 });
+      viewed = MagpieNest3D.viewOf(solid ? { width, height, page, yaw: nestTurn, rim: MagpieNest.rimShape(width, height), reach: width < window.innerWidth ? 0.92 : 1.03 } : { width, height, tilt: 0 });
       viewed.solid = solid;
     }
     return viewed;
