@@ -16,10 +16,14 @@ Install
 Wait-Until 'Magpie to open' { Get-Magpie }
 if (-not (Test-Path $link)) { throw 'Not in the Start menu' }
 $old = (Get-Magpie).Id
-Start-Sleep 4
+Wait-Until 'the nest to open' { (Get-Item "$data\log.txt").Length -and (Get-Content "$data\log.txt" -Tail 1) -match 'The nest is open' }
+$opened = @(Select-String -Path "$data\log.txt" -Pattern 'The nest is open').Count
 Install
 Wait-Until 'the new one to open in place of the old one' { (Get-Magpie) -and (Get-Magpie).Id -ne $old }
-Start-Sleep 4
+Wait-Until 'the nest to open in the new one' { @(Select-String -Path "$data\log.txt" -Pattern 'The nest is open').Count -ge $opened + 1 }
+Start-Sleep 2
+Get-Content "$data\log.txt" -Tail 8
+if (Select-String -Path "$data\log.txt" -Pattern 'Exception|failed') { throw 'Something went wrong on the way' }
 $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru
 Wait-Until 'Magpie to be gone' { -not (Get-Magpie) -and -not (Test-Path "$app\Magpie.exe") } 40
 if (Test-Path $link) { throw 'Still in the Start menu' }

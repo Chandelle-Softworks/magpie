@@ -34,8 +34,13 @@ namespace Magpie
 
         static async void OpenIn(Page page)
         {
-            try { await page.Open("index.html", "nest", new Answers()); }
-            catch (Exception e) { Log.Write(e.ToString()); MessageBox.Show("Magpie couldn’t open the nest. " + e.Message, "Magpie"); }
+            try { await page.Open("index.html", "nest", new Answers()); Log.Write("The nest is open"); }
+            catch (Exception e)
+            {
+                if (App.Leaving) return; // told to quit before the page was there
+                Log.Write(e.ToString());
+                MessageBox.Show("Magpie couldn’t open the nest. " + e.Message, "Magpie");
+            }
         }
 
         static Rectangle Corner(float dp)

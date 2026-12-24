@@ -161,6 +161,7 @@ namespace Magpie
         static NotifyIcon tray;
         static Mutex alone;
         static bool leaving;
+        public static bool Leaving { get { return leaving; } }
 
         [STAThread]
         static void Main(string[] args)
