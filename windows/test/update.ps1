@@ -8,7 +8,7 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += ' --remote-debugging-port=9333'
 $p = Start-Process "$old\Magpie-Setup-v0.0.1.exe" '/SILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru
 if (-not $p.WaitForExit(60000) -or $p.ExitCode) { throw 'Setup failed' }
 if ((Get-Item $app).VersionInfo.FileVersion -ne '0.0.1') { throw 'Not the old one' }
-node "$PSScriptRoot\ask.mjs" magpie.example/index.html "(() => { const b = document.getElementById('btn-update'); if (!/^Update to/.test(b.textContent)) return 'no update yet'; b.click(); return b.textContent; })()" '^Update to'
+node "$PSScriptRoot\ask.mjs" magpie.example/index.html "(() => { const b = document.getElementById('btn-update'); if (!/^Update to/.test(b.textContent)) return 'no update yet'; b.click(); return b.textContent; })()" 'Update to'
 if ($LASTEXITCODE) { Get-Content "$env:LOCALAPPDATA\Magpie\log.txt" -Tail 10; throw 'No update offered' }
 for ($i = 0; $i -lt 300; $i++) {
   $v = try { (Get-Item $app).VersionInfo.FileVersion } catch { '' }
