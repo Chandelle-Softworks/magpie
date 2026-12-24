@@ -9,8 +9,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
@@ -93,7 +95,6 @@ public class PerchService extends Service implements BirdView.Listener {
     private static final long ASTRAY_MS = 12000;
     /** Longest side of what she carries home, in dp, as in web/perch-bird.js. */
     private static final float LOOT = 54;
-    private static final float DOZING = 0.45f; // how much of her you see then
     private static final int CAPTURE_SHORT_SIDE = 1080;
     private static final int THUMB_W = 24, THUMB_H = 48;
     /** Average change in brightness (0 to 255) of the small picture that counts as something new. */
@@ -169,7 +170,7 @@ public class PerchService extends Service implements BirdView.Listener {
 
     static boolean out() { return live != null; }
 
-    /** Out, and not dozing: an update would snatch her off the screen. */
+    /** Out and about: an update would snatch her off the screen. */
     static boolean awake() {
         PerchService s = live;
         return s != null && s.seeing;
@@ -222,6 +223,9 @@ public class PerchService extends Service implements BirdView.Listener {
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Magpie out and about", NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        IntentFilter back = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        back.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(screenBack, back);
     }
 
     @Override
@@ -256,6 +260,7 @@ public class PerchService extends Service implements BirdView.Listener {
     @Override
     public void onDestroy() {
         live = null;
+        unregisterReceiver(screenBack);
         main.removeCallbacksAndMessages(null);
         closeEyes();
         if (projection != null) {
@@ -291,6 +296,11 @@ public class PerchService extends Service implements BirdView.Listener {
         leaving = true;
         hush.run();
         if (nestOpen || !bird.ready) outOfSight = true;
+        if (screenAway()) { // nobody to see her fly, and an animation may not even run
+            outOfSight = true;
+            bird.setVisibility(View.GONE);
+            wood.setVisibility(View.GONE);
+        }
         stashed = !carrying;
         if (carrying) think("kept()");
         carrying = false;
@@ -310,9 +320,8 @@ public class PerchService extends Service implements BirdView.Listener {
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_perch)
                 .setColor(0xFFF4C430)
-                .setContentTitle(!seeing ? "Your magpie is dozing" : hungry ? "Your magpie is hungry" : "Your magpie is out")
-                .setContentText(!seeing ? "Tap her to wake her up."
-                        : hungry ? "Find some food on the screen and tap her. She won’t learn until she eats."
+                .setContentTitle(hungry ? "Your magpie is hungry" : "Your magpie is out")
+                .setContentText(hungry ? "Find some food on the screen and tap her. She won’t learn until she eats."
                         : "Tap her, then tap what you want. Or let her pick.")
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -595,7 +604,7 @@ public class PerchService extends Service implements BirdView.Listener {
             main.removeCallbacks(astray);
             main.postDelayed(astray, ASTRAY_MS);
         }
-        fade(seeing || leaving ? 1 : DOZING);
+        fade(1);
     }
 
     private void fade(float alpha) {
@@ -691,13 +700,12 @@ public class PerchService extends Service implements BirdView.Listener {
     }
 
     private void tapped() {
+        checkSharing();
         if (leaving) return;
         if (carrying) {
             if (choices != null) drop(); // tapped twice: she drops it, whatever else was on offer
             else if (flying) askAtHome = true;
             else offerChoices();
-        } else if (!seeing) {
-            askToSee();
         } else if (!ready) {
             say("She’s still waking up (" + waking + "). Give her a moment.");
         } else if (!sharedInView) {
@@ -751,7 +759,7 @@ public class PerchService extends Service implements BirdView.Listener {
         capture.postDelayed(() -> {
             takeFrame();
             main.post(() -> {
-                fade(seeing || leaving ? 1 : DOZING);
+                fade(1);
                 if (looking) startAiming();
             });
         }, BLINK_MS);
@@ -1128,29 +1136,27 @@ public class PerchService extends Service implements BirdView.Listener {
     }
 
     /** Android has stopped showing us the screen (the phone was locked, say). She waits to be woken. */
-    /**
-     * She no longer gets to see the screen. Android also takes it away when the phone is locked, and then she
-     * waits for you. Otherwise it was stopped, and that means she is to go.
-     */
+    /** She no longer gets to see the screen: you stopped sharing it, or the phone was locked. Either way she goes. */
     private void blinded(MediaProjection was) {
         if (projection != was) return; // already replaced by a newer one
         projection = null;
-        if (getSystemService(KeyguardManager.class).isKeyguardLocked()
-                || !getSystemService(PowerManager.class).isInteractive()) {
-            doze();
-        } else {
-            closeEyes();
-            goHome();
-        }
+        closeEyes();
+        goHome();
     }
 
-    private void doze() {
-        if (carrying) keep();
-        stopAiming();
-        closeEyes();
-        show();
-        refreshNote();
-        tellNest(null);
+    /** In case a phone ended the sharing without a word. */
+    private void checkSharing() {
+        if (display != null && !display.getDisplay().isValid()) blinded(projection);
+    }
+
+    private final BroadcastReceiver screenBack = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) { checkSharing(); }
+    };
+
+    private boolean screenAway() {
+        return getSystemService(KeyguardManager.class).isKeyguardLocked()
+                || !getSystemService(PowerManager.class).isInteractive();
     }
 
     @Override
