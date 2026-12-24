@@ -43,7 +43,9 @@ test('flung things wait outside the backup, the oldest going first', async () =>
   // Her taste goes with the backup, and joins what this device already taught her
   const look = { s: 1, v: new Float32Array(512).fill(0.04) };
   await S.updateSetting('taste', (t) => T.teach(t, 'a', 'kept', look, 1).taste);
+  await S.setSetting('childGrudge', 40);
   const backup = JSON.parse(JSON.stringify(await S.exportAll()));
+  await S.setSetting('childGrudge', 5);
   assert.equal(JSON.stringify(backup).includes('later'), false);
   await S.setSetting('taste', T.teach(null, 'b', 'dropped', look, 2).taste);
   await S.importAll(backup);

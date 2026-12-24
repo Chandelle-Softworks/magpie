@@ -644,7 +644,7 @@ namespace Magpie
             }
         }
 
-        /// <summary>What she made of it: { thing, sticker, calm }, { eat, calm }, nothing at all, or { nothing: why } if you asked.</summary>
+        /// <summary>What she made of it: { thing, sticker, calm }, { eat, calm }, { dive: points, fury }, nothing at all, or { nothing: why } if you asked.</summary>
         void Saw(Dictionary<string, object> found)
         {
             if (!looking) return; // she had been given up on
@@ -666,8 +666,10 @@ namespace Magpie
             }
             if (found.ContainsKey("dive"))
             {
-                var child = (Dictionary<string, object>)found["dive"];
-                Fly("dive", F(child["x"]) * W, F(child["y"]) * H);
+                var spots = new List<object>();
+                foreach (Dictionary<string, object> child in (object[])found["dive"])
+                    spots.Add(new Dictionary<string, object> { { "x", F(child["x"]) * W }, { "y", F(child["y"]) * H } });
+                Fly("dive", spots, F(found["fury"]));
                 return;
             }
             if (loot != null) loot.Dispose();

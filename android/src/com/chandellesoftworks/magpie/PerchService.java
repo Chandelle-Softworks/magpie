@@ -54,6 +54,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
@@ -890,7 +891,7 @@ public class PerchService extends Service implements BirdView.Listener {
         }
     }
 
-    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, { dive: point }, null, or { nothing: why } if you asked. */
+    /** What she made of it: { thing: box, sticker: data URL, calm }, { eat: box, calm }, { dive: points, fury }, null, or { nothing: why } if you asked. */
     private void saw(JSONObject found) {
         if (!looking) return; // she had been given up on
         main.removeCallbacks(lost);
@@ -913,8 +914,14 @@ public class PerchService extends Service implements BirdView.Listener {
         }
         try {
             if (found.has("dive")) {
-                JSONObject child = found.getJSONObject("dive");
-                fly("dive(%.1f,%.1f)", child.getDouble("x") * screenW / dp, child.getDouble("y") * screenH / dp);
+                JSONArray children = found.getJSONArray("dive");
+                StringBuilder spots = new StringBuilder();
+                for (int i = 0; i < children.length(); i++) {
+                    JSONObject child = children.getJSONObject(i);
+                    spots.append(String.format(Locale.US, "{x:%.1f,y:%.1f},", child.getDouble("x") * screenW / dp, child.getDouble("y") * screenH / dp));
+                }
+                Log.i("Magpie", "Dives: " + children.length() + ", fury " + found.optDouble("fury"));
+                fly("dive([%s],%.2f)", spots, found.optDouble("fury", 0));
                 return;
             }
             if (found.has("eat")) {

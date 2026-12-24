@@ -86,7 +86,7 @@
     for (const [i, f] of all.entries()) if (i < all.length - FLUNG_MAX || at - f.at > FLUNG_FOR) await dropFlung(f.find.id);
   }
   async function exportAll() {
-    return { format: 'magpie-nest-bundle', version: 1, exportedAt: new Date().toISOString(), nests: await getAllNests(), finds: await getAllFinds(), taste: await getSetting('taste', null) };
+    return { format: 'magpie-nest-bundle', version: 1, exportedAt: new Date().toISOString(), nests: await getAllNests(), finds: await getAllFinds(), taste: await getSetting('taste', null), childGrudge: await getSetting('childGrudge', 0) };
   }
   async function importAll(bundle) {
     if (!bundle || bundle.format !== 'magpie-nest-bundle' || !Array.isArray(bundle.finds)) throw new Error('Not a valid Magpie nest backup file.');
@@ -100,6 +100,8 @@
     for (const { hoard, ...f } of bundle.finds) await saveFind(hoard && marks.get(f.id) === hoard ? { ...f, hoard } : f);
     // Her taste travels with the nest: lessons from the backup join the ones learned here
     if (bundle.taste && global.MagpieTaste) await updateSetting('taste', (mine) => MagpieTaste.merge(mine, bundle.taste));
+    // And so does her grudge against children. The same backup twice does not make it worse.
+    if (bundle.childGrudge > 0) await updateSetting('childGrudge', (mine) => Math.max(mine || 0, Number(bundle.childGrudge)));
     return { nests: (bundle.nests || []).length, finds: bundle.finds.length };
   }
 
