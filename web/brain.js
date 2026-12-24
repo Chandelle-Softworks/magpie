@@ -22,7 +22,8 @@
   // model = async (Float32Array 1x3x224x224) => Float32Array(512); shinyWords = MagpieShinyWords
   function use(model, shinyWords) {
     run = model;
-    words = { size: shinyWords.size, shiny: floats(shinyWords.shiny), dull: floats(shinyWords.dull), food: floats(shinyWords.food) };
+    words = { size: shinyWords.size };
+    for (const kind of ['shiny', 'dull', 'food', 'child', 'grown']) words[kind] = floats(shinyWords[kind] || '');
   }
 
   // Any picture, squeezed to the square the model wants
@@ -48,6 +49,9 @@
   // The same for something to eat, against everything else. Above 1 is food.
   function tastiness(v) { return Math.log(side(words.food, v) / (side(words.shiny, v) + side(words.dull, v, FOOD_AMONG_DULL))); }
 
+  // And for a child, against grown-ups and everything else. Above 1 is a child, or somebody not much older.
+  function childishness(v) { return Math.log(side(words.child, v) / (side(words.grown, v) + side(words.shiny, v) + side(words.dull, v) + side(words.food, v))); }
+
   function side(list, v, except = -1) {
     let sum = 0;
     for (let i = 0; i < list.length; i += words.size) {
@@ -69,5 +73,5 @@
     return { s: Math.round(shininess(v) * 100) / 100, v };
   }
 
-  global.MagpieBrain = { use, input, see, tastiness, ready: () => Boolean(run), SIDE };
+  global.MagpieBrain = { use, input, see, tastiness, childishness, ready: () => Boolean(run), SIDE };
 })(typeof window !== 'undefined' ? window : globalThis);
