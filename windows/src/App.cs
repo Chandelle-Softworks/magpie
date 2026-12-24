@@ -105,10 +105,33 @@ namespace Magpie
                 "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion")));
         }
 
+        static System.Diagnostics.Process browser;
+
+        /// <summary>
+        /// A browser takes a moment to leave after its Magpie has, and until then a new one can't open the nest. The old Magpie waits for it
+        /// to be gone, and the new one for the file it keeps locked, in case the old one crashed.
+        /// </summary>
+        public static void SeeOut() { try { if (browser != null && !browser.WaitForExit(6000)) Log.Write("The browser stays"); } catch (Exception e) { Log.Write("The browser: " + e.Message); } }
+
+        public static void WaitForLast()
+        {
+            string locked = Path.Combine(App.Home, "nest", "EBWebView", "lockfile");
+            int began = Environment.TickCount;
+            while (Environment.TickCount - began < 10000)
+            {
+                try { if (File.Exists(locked)) using (new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } break; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { } // it is being deleted
+                Thread.Sleep(100);
+            }
+            if (Environment.TickCount - began > 90) Log.Write("Waited " + (Environment.TickCount - began) + " ms for the last one to leave");
+        }
+
         public async Task Open(string page, string name = null, object answers = null)
         {
             await EnsureCoreWebView2Async(await World());
             CoreWebView2 core = CoreWebView2;
+            if (browser == null) browser = System.Diagnostics.Process.GetProcessById((int)core.BrowserProcessId);
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
@@ -174,14 +197,14 @@ namespace Magpie
                 // From the installer: whoever is running gets a moment to bring home what she carries
                 if (first) return;
                 goodbye.Set();
-                try { alone.WaitOne(8000); } catch (AbandonedMutexException) { }
+                try { alone.WaitOne(15000); } catch (AbandonedMutexException) { }
                 return;
             }
             if (!first)
             {
                 // After an update or a crash the old one may still be on its way out
                 bool mine = false;
-                if (Array.IndexOf(args, "--again") >= 0) try { mine = alone.WaitOne(8000); } catch (AbandonedMutexException) { mine = true; }
+                if (Array.IndexOf(args, "--again") >= 0) try { mine = alone.WaitOne(15000); } catch (AbandonedMutexException) { mine = true; }
                 if (!mine) { knock.Set(); return; }
             }
             Application.EnableVisualStyles();
@@ -198,6 +221,7 @@ namespace Magpie
                 return;
             }
 
+            Page.WaitForLast();
             Nest = new NestWindow();
             IntPtr handle = Nest.Handle; // so that other threads can reach this one
             ThreadPool.RegisterWaitForSingleObject(knock, (s, timedOut) => { try { Nest.BeginInvoke((Action)OpenNest); } catch (InvalidOperationException) { } }, null, -1, false);
@@ -208,6 +232,8 @@ namespace Magpie
             Updates.Look();
             Application.Run();
             tray.Visible = false;
+            Nest.Dispose();
+            Page.SeeOut();
             GC.KeepAlive(alone);
         }
 

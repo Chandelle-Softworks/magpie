@@ -20,8 +20,8 @@ if (location.pathname.endsWith('/index.html')) setInterval(() => {
 Start-Process $app
 for ($i = 0; $i -lt 300; $i++) {
   $v = try { (Get-Item $app).VersionInfo.FileVersion } catch { '' }
-  if ($v -and $v -ne '0.0.1' -and (Get-Process Magpie -ErrorAction SilentlyContinue)) { "Updated itself from 0.0.1 to $v, and it is running."; exit 0 }
+  if ($v -and $v -ne '0.0.1' -and (Get-Process Magpie -ErrorAction SilentlyContinue)) { "Updated itself from 0.0.1 to $v, and it is running."; Get-Content "$env:LOCALAPPDATA\Magpie\log.txt" -Tail 6; exit 0 }
   Start-Sleep -Milliseconds 300
 }
-Get-Content "$env:LOCALAPPDATA\Magpie\log.txt" -Tail 10
+Get-Content "$env:LOCALAPPDATA\Magpie\log.txt" -Tail 40
 throw 'The update did not arrive'

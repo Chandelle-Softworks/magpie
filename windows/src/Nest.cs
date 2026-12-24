@@ -34,7 +34,7 @@ namespace Magpie
 
         static async void OpenIn(Page page)
         {
-            try { await page.Open("index.html", "nest", new Answers()); }
+            try { await page.Open("index.html", "nest", new Answers()); Log.Write("The nest is open"); }
             catch (Exception e) { Log.Write(e.ToString()); MessageBox.Show("Magpie couldn’t open the nest. " + e.Message, "Magpie"); }
         }
 
