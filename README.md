@@ -38,7 +38,7 @@ You see something shiny. You tap it. A magpie steals it out of the photo and dro
 - **`brand/`** — Brand guide, Swoop Blue launcher artwork, Ring Thief backup icons and the Magpie wordmark.
 - **`web/bird/`** — The 3D magpie every screen shares. `model.js` is her body, `magpie3d.js` moves her (how to drive her is at the top of that file), `three.min.js` is three.js r160 (MIT). `test/bench/bird.html` shows her on her own.
 - **`web/sounds.js`** — What she sounds like: real recordings in `web/sounds/` (sources and licenses in its README). It listens for the window event `magpie`, `{ detail: { name, ...} }`, with the bird’s own event names. `Voice.java` does her calls over other apps. Silent mode, or the switch in Settings, keeps her quiet; over other apps so does music or a video.
-- **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and builds, tests and attaches the APK and the Windows installer to GitHub Releases on `v*` tags.
+- **`.github/workflows/release.yml`** — GitHub Actions workflow that deploys `web/` to GitHub Pages and releases the APK and the Windows installer on `v*` tags. How they are built, tested, signed and published is in `release.json`, which [release-kit](https://github.com/Chandelle-Softworks/release-kit) reads, on GitHub or on a PC.
 
 ## Running locally
 
@@ -49,10 +49,11 @@ npx serve web
 ```
 
 ### Android APK
-With Android SDK 34 (`platforms;android-34`, `build-tools;34.0.0`) and JDK 17 installed:
+With the Android SDK (`platforms;android-35`, build-tools 34 or newer), JDK 17 or newer, and Bash (on Windows, Git Bash):
 ```bash
 bash android/build-apk.sh
 ```
+That makes `dist/Magpie-unsigned.apk`, which no phone installs until it is signed (below).
 
 #### Updates
 
@@ -60,7 +61,7 @@ The installed app reads `magpie/latest.json` in the public [chandelle-releases](
 
 The Windows app reads the same file and shows the same button; it installs only when you click it.
 
-A tag makes a release here, then the workflow copies the APK and the Windows installer to chandelle-releases and updates `latest.json`, which is when phones and PCs get them. That needs the `CHANDELLE_RELEASES_TOKEN` secret (write access to chandelle-releases only). Without it, use **Publish publicly…** for Magpie in Volet Ballet.
+A tag makes a release here, then the workflow copies the APK and the Windows installer to chandelle-releases and updates `latest.json`, which is when phones and PCs get them. That needs the `CHANDELLE_RELEASES_TOKEN` secret (write access to chandelle-releases only). When GitHub Actions is not running, release-kit does all of it from a PC: `node release.mjs local all magpie`.
 
 The newest APK is always at https://github.com/Chandelle-Softworks/chandelle-releases/releases/download/magpie-latest/Magpie.apk. Versions 0.8.0 to 0.10.0 read this repo's latest release instead, so they stop seeing updates once this repo is private.
 
@@ -68,8 +69,8 @@ The newest APK is always at https://github.com/Chandelle-Softworks/chandelle-rel
 
 Android installs an update over an existing app only when both APKs are signed with the same key. Every release is signed with one permanent Magpie release key, so updates install in place.
 
-- The key is not in this repository. The release workflow restores it from two GitHub Actions secrets: `MAGPIE_KEYSTORE_BASE64` (the PKCS12 keystore, base64) and `MAGPIE_KEYSTORE_PASSWORD`. The alias is `magpie-release`.
-- Release certificate SHA-256: `73:7A:54:FA:32:AB:72:F1:83:59:F4:B3:64:2C:28:58:07:A3:4C:24:8A:A0:D6:B6:08:FE:A2:07:5E:9C:9B:2B`. The build prints the certificate digest of each APK so you can compare.
-- To sign a local build with the release key, put the keystore at `android/magpie-release.jks` (or set `MAGPIE_KEYSTORE`) and set `MAGPIE_KEYSTORE_PASSWORD`. Without them the script signs with a throwaway dev key, and that APK cannot update a released install. A tagged release build fails instead of falling back.
+- The key is not in this repository. GitHub has it in two Actions secrets: `MAGPIE_KEYSTORE_BASE64` (the PKCS12 keystore, base64) and `MAGPIE_KEYSTORE_PASSWORD`. The copy in Nutcracker, named in `release.json`, signs releases made on a PC.
+- The certificate SHA-256 is in `release.json`. A key with any other certificate is refused, and so is a signed APK that does not verify with it.
+- Without the key, `node release.mjs sign --throwaway` signs with a throwaway one, and that APK cannot update a released install. A tagged release fails instead of falling back.
 - Raise `android:versionCode` in `android/AndroidManifest.xml` with every release. Android refuses to install a lower version code over a higher one.
 - Keep the key safe. If it is lost, everyone has to uninstall and reinstall once more.
