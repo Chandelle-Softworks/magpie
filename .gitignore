@@ -6,5 +6,4 @@
 # Build outputs
 android/build/
 android/assets/www/
-android/res/mipmap-*dpi/
 dist/

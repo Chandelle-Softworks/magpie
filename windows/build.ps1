@@ -1,4 +1,4 @@
-# Builds the Windows app into dist\windows\Magpie, and its installer where Inno Setup 6 is around.
+# Builds the Windows app into dist\windows\Magpie, and its installer beside it.
 # Needs nothing but Windows: the C# compiler is the one in the .NET Framework, which knows C# 5.
 param([string]$Out = "$PSScriptRoot\..\dist\windows", [string]$Version)
 $ErrorActionPreference = 'Stop'
@@ -59,9 +59,15 @@ Copy-Item "$repo\web" "$app\web" -Recurse
 Copy-Item "$repo\android\brain" "$app\web\brain" -Recurse
 Remove-Item "$app\web\sw.js"
 
-$iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-if (Test-Path $iscc) {
-  & $iscc /Qp "/DVersion=$version" "/DBuilt=$app" "$PSScriptRoot\magpie.iss"
-  if ($LASTEXITCODE) { throw 'No installer' }
-} else { Write-Host 'No Inno Setup here, so no installer' }
+# Inno Setup straight from its package, so every machine makes the installer with the same one and nothing gets installed
+$inno = '6.7.3'
+$iscc = "$Out\inno-$inno\tools\ISCC.exe"
+if (-not (Test-Path $iscc)) {
+  $zip = "$Out\inno.zip"
+  Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/tools.innosetup/$inno/tools.innosetup.$inno.nupkg" -OutFile $zip -UseBasicParsing
+  if ((Get-FileHash $zip).Hash -ne 'F780898E402FF80612CC8D9FCB8C6E02932BD1CB4C900FFDAA31F9341CFB49F4') { throw 'The Inno Setup package is not the one expected' }
+  Expand-Archive $zip "$Out\inno-$inno"
+}
+& $iscc /Qp "/DVersion=$version" "/DBuilt=$app" "$PSScriptRoot\magpie.iss"
+if ($LASTEXITCODE) { throw 'No installer' }
 Get-ChildItem $Out -File | Select-Object Name, Length

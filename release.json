@@ -1,0 +1,24 @@
+{
+  "app": "magpie",
+  "name": "Magpie",
+  "repo": "Chandelle-Softworks/magpie",
+  "planner": "magpie",
+  "public": true,
+  "version": { "file": "web/index.html", "match": "v(\\d+\\.\\d+\\.\\d+)" },
+  "check": ["node --test test/*.test.mjs", "bash android/test/run.sh"],
+  "android": {
+    "build": "bash android/build-apk.sh",
+    "unsigned": "dist/Magpie-unsigned.apk",
+    "file": "Magpie-v{version}.apk",
+    "label": "Magpie for Android (APK)",
+    "permanent": "Magpie.apk",
+    "certificate": "737a54fa32ab72f18359f4b3642c285807a34c248aa0d6b608fea2075e9c9b2b",
+    "nutcracker": { "sign": 8827551 }
+  },
+  "windows": {
+    "build": "pwsh -NoProfile -File windows/build.ps1",
+    "test": ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--enable-unsafe-swiftshader pwsh -NoProfile -File windows/test/desk.ps1", "pwsh -NoProfile -File windows/test/setup.ps1"],
+    "file": "dist/windows/Magpie-Setup-v{version}.exe",
+    "label": "Magpie for Windows (installer)"
+  }
+}
