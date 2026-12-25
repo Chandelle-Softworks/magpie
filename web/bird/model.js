@@ -1,10 +1,11 @@
-// The magpie herself: about 3,000 separate feathers over a jointed skeleton, and the light on them.
-// The body coat is laid once; the wing and tail feathers hang off a jointed arm and are placed again
-// every frame. This file only knows how to stand in a pose. magpie3d.js moves her.
+// The magpie herself. Her body, her feathers and how they lie were made in Blender (art/bird) and come in as
+// body.js: a light mesh with some 6,000 coat feathers baked onto it, loose feathers over that, and every wing
+// and tail feather on its own, hanging off a jointed arm and placed again every frame. Here is the light on
+// them, and how she stands in a pose. magpie3d.js moves her.
 (function (global) {
 'use strict';
-const THREE = global.THREE;
-if (!THREE) return;
+const THREE = global.THREE, MADE = global.MagpieBody;
+if (!THREE || !MADE) return;
 
 const LIT = {
   uKey: { value: new THREE.Vector3(-0.3, 0.5, -0.8).normalize() },
@@ -20,6 +21,16 @@ const LIT = {
   tShadow: { value: null }
 };
 
+/* ---------- what Blender made ---------- */
+const bytes = (s) => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+const floats = (s) => new Float32Array(bytes(s).buffer), shorts = (s) => new Uint16Array(bytes(s).buffer);
+// Pictures come out of the script itself, so she needs no server and works in a file, an app or a worker
+let pictures = null;
+function load() {
+  return pictures || (pictures = Promise.all(['normal', 'pattern', 'sheet'].map((k) =>
+    createImageBitmap(new Blob([bytes(MADE[k].split(',')[1])], { type: 'image/webp' }), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))));
+}
+
 const GLSL_COMMON = /* glsl */`
 precision highp float;
 uniform vec3 uKey,uKeyCol,uFill,uFillCol,uAmb,uMoon;
@@ -30,28 +41,39 @@ float h11(float n){return fract(sin(n*127.1)*43758.5453);}
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
   return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+17.7;a*=.5;}return s;}
-// One number runs through the thin-film colours: .33 green, .5 teal, .67 blue, .85 violet
-vec3 hue(float h){return .5+.5*cos(6.28318*(h-vec3(0.,.333,.667)));}
-// What a polished thing sees around it: night sky, the moon and a few coloured glows
+// The colours a magpie's black feathers throw back: 0 bronze, .25 green, .5 teal, .7 blue, 1 violet
+vec3 film(float h){h=clamp(h,0.,1.)*4.;
+  vec3 a=vec3(.42,.27,.06),b=vec3(.05,.45,.17),c=vec3(.02,.38,.46),d=vec3(.035,.20,.68),e=vec3(.20,.06,.36);
+  return h<1.?mix(a,b,h):h<2.?mix(b,c,h-1.):h<3.?mix(c,d,h-2.):mix(d,e,h-3.);}
 vec3 env(vec3 d){
-  float u=d.y*.5+.5;
-  vec3 c=mix(vec3(.01,.02,.04),mix(vec3(.07,.13,.24),vec3(.015,.03,.08),smoothstep(.0,.7,d.y)),smoothstep(.42,.52,u));
-  float m=max(dot(d,uMoon),0.);
-  c+=vec3(1.,.95,.85)*(smoothstep(.985,.992,m)*7.+pow(m,24.)*.5);
-  float f=max(dot(d,uFill),0.);
-  c+=uFillCol*(smoothstep(.90,.97,f)*2.2+pow(f,8.)*.18);
-  return c;}
+  vec3 c=mix(vec3(.05,.055,.06),mix(vec3(.30,.36,.44),vec3(.55,.62,.72),smoothstep(.0,.8,d.y)),smoothstep(-.15,.12,d.y));
+  float m=max(dot(d,uKey),0.);c+=uKeyCol*(smoothstep(.965,.985,m)*2.6+pow(m,20.)*.25);
+  float f=max(dot(d,uFill),0.);return c+uFillCol*pow(f,10.)*.25;}
 float shadowAt(vec3 w,float bias){
   vec4 p=uShadowM*vec4(w,1.);vec3 s=p.xyz*.5+.5;
   if(s.x<.01||s.y<.01||s.x>.99||s.y>.99)return 1.;
   float r=0.;float t=1./1024.;
   for(int i=0;i<5;i++){
-    vec2 o=i==0?vec2(0):i==1?vec2(1.3,.5):i==2?vec2(-.5,1.3):i==3?vec2(-1.3,-.5):vec2(.5,-1.3);
+    vec2 o=i==0?vec2(0):i==1?vec2(1.7,.6):i==2?vec2(-.6,1.7):i==3?vec2(-1.7,-.6):vec2(.6,-1.7);
     r+=step(s.z-bias,texture2D(tShadow,s.xy+o*t).r);}
   return r*.2;}
 // Film-like highlights, then the screen's own curve
 vec4 done(vec3 c){c*=1.08;c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);return vec4(pow(c,vec3(1./2.2)),1.);}
+// White down: light goes in and spreads. Black down: hardly any comes back, but for a soft gloss along the feather
+vec3 plume(vec3 N,vec3 T,vec3 V,float white,float ao,float tone,float h,float gloss,float sh){
+  float nl=dot(N,uKey),nf=dot(N,uFill),nv=clamp(dot(N,V),0.,1.);
+  float wrap=mix(.12,.26,white),dif=max((nl+wrap)/(1.+wrap),0.)*mix(sh,mix(.30,1.,sh),white*.5),fil=max((nf+.4)/1.4,0.);
+  vec3 sky=uAmb*(.72+.60*N.y);
+  vec3 alb=mix(vec3(.0062,.0062,.0070)*(.2+1.9*tone),vec3(.70,.695,.675)*(.93+.07*tone),white);
+  vec3 c=alb*(uKeyCol*dif*.92+uFillCol*fil*.44+sky)*mix(mix(.45,1.,ao),mix(.80,1.,ao),white);
+  c+=alb*white*uKeyCol*max(-nl,0.)*.10;
+  vec3 H=normalize(uKey+V),F=normalize(uFill+V);
+  float a=dot(T,H),b=dot(T,F),s1=pow(max(1.-a*a,0.),22.)*smoothstep(-.1,.5,nl)*sh,s2=pow(max(1.-b*b,0.),12.)*smoothstep(-.2,.6,nf),fr=pow(1.-nv,4.);
+  vec3 col=film(h+.10*(1.-nv)-.10*(1.-max(dot(N,H),0.))+(tone-.5)*.07);
+  float dark=(1.-white)*ao;
+  c+=dark*gloss*col*uSheen*(uKeyCol*(s1*.62+max(nl,0.)*sh*.055)+uFillCol*(s2*.24+fil*.075)+sky*.30);
+  c+=dark*(uKeyCol*s1*.020+uFillCol*(s2*.012+fr*.014)+vec3(.006)*fr);
+  return c;}
 `;
 
 function litMaterial(vertexShader, fragmentShader, uniforms = {}, opts = {}) {
@@ -70,46 +92,50 @@ const Bird = (() => {
   let seedN = 7;
   const rnd = () => (seedN = (seedN * 16807) % 2147483647) / 2147483647;
 
-  /* ---------- body shape: z, centre height, half width, up, down ---------- */
-  const RINGS = [
-    [-1.25, .07, .03, .03, .03], [-1.05, .06, .12, .08, .09], [-.8, .04, .22, .15, .18], [-.5, .01, .33, .23, .31],
-    [-.15, 0, .41, .30, .40], [.2, .02, .43, .33, .42], [.48, .07, .37, .30, .36], [.72, .15, .29, .265, .285],
-    [.92, .225, .265, .25, .25], [1.10, .265, .272, .255, .24], [1.28, .262, .232, .21, .20], [1.41, .24, .155, .14, .14], [1.50, .228, .08, .07, .075]
-  ];
-  function ring(z) {
-    let i = 0;
-    while (i < RINGS.length - 2 && z > RINGS[i + 1][0]) i++;
-    const a = RINGS[Math.max(0, i - 1)], b = RINGS[i], c = RINGS[i + 1], d = RINGS[Math.min(RINGS.length - 1, i + 2)];
-    const t = clamp((z - b[0]) / (c[0] - b[0]), 0, 1), h = c[0] - b[0];
-    return [1, 2, 3, 4].map((k) => {
-      const m0 = (c[k] - a[k]) / Math.max(.01, c[0] - a[0]) * h, m1 = (d[k] - b[k]) / Math.max(.01, d[0] - b[0]) * h;
-      const t2 = t * t, t3 = t2 * t;
-      return Math.max(.01 * (k > 1), (2 * t3 - 3 * t2 + 1) * b[k] + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * c[k] + (t3 - t2) * m1);
-    });
-  }
-  function skin(z, th) {          // th: 0 along the back, PI under the belly
-    const [cy, a, up, dn] = ring(z), c = Math.cos(th);
-    return V(a * Math.sin(th), cy + c * (c > 0 ? up : dn), z);
-  }
-  function skinN(z, th) {
-    const p = skin(z, th), dz = skin(z + .01, th).sub(p), dt = skin(z, th + .01).sub(p);
-    return dt.cross(dz).normalize().multiplyScalar(-1);
-  }
-  // Black hood, cream belly, white rump: how white the coat is here
-  function coat(z, thRaw) {
-    const th = Math.abs(thRaw) * 180 / Math.PI;
-    const belly = sstep(84, 94, th + (z > .2 ? (z - .2) * -30 : 0)) * sstep(.42, .36, z + (180 - th) * .0012) * sstep(-.72, -.64, z);
-    const rump = sstep(-.86, -.82, z) * sstep(-.62, -.66, z) * sstep(66, 50, th);
-    return Math.max(belly, rump * .9);
-  }
-  const coatHue = (z, th) => (z > .7 ? .64 : z > .1 ? .60 : .52) + (rnd() - .5) * .05;
+  /* ---------- how she bends ---------- */
+  // Her neck bends as one even curve from the shoulders (z = NECK_FROM) to the back of the skull, so it never kinks
+  const [NECK_FROM, NECK_LONG, NECK_HIGH] = MADE.neck;
+  const TAIL_ROOT = [0, .02, -.90], TAIL_FROM = -.66;
+  const NECK = {
+    uNeckP: { value: V(NECK_HIGH, NECK_FROM, NECK_LONG) }, uNeckA: { value: new THREE.Vector4(1, 0, 0, 0) }, uReach: { value: 0 }, uJaw: { value: 0 }, uLoose: { value: 1 }, uBlink: { value: 0 }, uTail: { value: 0 },
+    tNormal: { value: null }, tPattern: { value: null }, tSheet: { value: null }
+  };
+  const NECK_GLSL = /* glsl */`
+    uniform vec3 uNeckP;uniform vec4 uNeckA;uniform float uReach,uJaw,uLoose,uTail;
+    vec3 rot(vec3 v,vec3 k,float a){float c=cos(a),s=sin(a);return v*c+cross(k,v)*s+k*dot(k,v)*(1.-c);}
+    float neckW(float z){return clamp((z-uNeckP.y)/uNeckP.z,0.,1.);}
+    // w: how far along the neck this part is rooted
+    vec3 neck(vec3 p,float w){vec3 k=uNeckA.xyz,e=vec3(0.,0.,1.);float A=uNeckA.w,f=A*w,L=uNeckP.z;
+      vec3 c=A<1e-3?e*L*w:L/A*(e*sin(f)+cross(k,e)*(1.-cos(f))+k*k.z*(f-sin(f)));
+      return vec3(0.,uNeckP.x,uNeckP.y)+c+rot(p-vec3(0.,uNeckP.x,uNeckP.y+L*w)+e*uReach*w,k,f);}
+    vec3 neckN(vec3 n,float w){return rot(n,uNeckA.xyz,uNeckA.w*w);}
+    // Her rump and the feathers over the root of the tail go up and down with it
+    float tailA(float z){return uTail*smoothstep(${TAIL_FROM.toFixed(3)},${TAIL_ROOT[2].toFixed(3)},z);}
+    vec3 tail(vec3 p,float a){vec3 c=vec3(${TAIL_ROOT.map((v) => v.toFixed(3)).join(',')});return c+rot(p-c,vec3(1.,0.,0.),a);}
+    vec3 tailN(vec3 n,float a){return rot(n,vec3(1.,0.,0.),a);}`;
+
+  /* ---------- body ---------- */
+  const BODY_VS = /* glsl */`
+    attribute vec3 aT;varying vec2 vU;varying vec3 vN,vW;varying float vK;
+    ${NECK_GLSL}
+    void main(){float w=neckW(position.z);float ta=tailA(position.z);vec3 p=neck(tail(position+aT*(1.-uLoose),ta),w);
+      vU=uv;vK=w;vN=mat3(modelMatrix)*neckN(tailN(normal,ta),w);vec4 W=modelMatrix*vec4(p,1.);vW=W.xyz;gl_Position=projectionMatrix*viewMatrix*W;}`;
+  const BODY_FS = /* glsl */`
+    varying vec2 vU;varying vec3 vN,vW;varying float vK;uniform sampler2D tNormal,tPattern;uniform mat4 modelMatrix;
+    ${NECK_GLSL}
+    void main(){if(uPass>.5){gl_FragColor=vec4(1.);return;}
+      vec3 V=normalize(cameraPosition-vW),G=normalize(vN),m=texture2D(tPattern,vU).rgb;
+      float white=smoothstep(.35,.6,m.r)*mix(.82,1.,smoothstep(.8,.95,m.r));
+      vec3 D=normalize(mat3(modelMatrix)*neckN(texture2D(tNormal,vU).rgb*2.-1.,vK)),N=normalize(mix(G,D,mix(1.0,.42,white)));
+      vec3 T=normalize(mat3(modelMatrix)*neckN(vec3(0.,0.,1.),vK));T=normalize(T-N*dot(T,N));
+      float head=smoothstep(.25,.8,vK);
+      gl_FragColor=done(plume(N,T,V,white,m.g,m.b,mix(.66,.80,head),.55,shadowAt(vW+G*.03,.006)));}`;
 
   /* ---------- feathers ---------- */
+  const CELLS = 8, KIND = { finger: 0, primary: 1, secondary: 2, tail: 3, covert: 4, scapular: 5, contour: 6, wisp: 7 };
   function vaneGeometry(rows, cols) {
     const pos = [], idx = [];
-    for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) {
-      const t = r / rows; pos.push((c / cols) * 2 - 1, 0, 1 - Math.pow(1 - t, 1.5));
-    }
+    for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) pos.push((c / cols) * 2 - 1, 0, r / rows);
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const a = r * (cols + 1) + c, b = a + cols + 1; idx.push(a, b, a + 1, b, b + 1, a + 1);
     }
@@ -117,103 +143,62 @@ const Bird = (() => {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     return g;
   }
-  // Her neck bends as one even curve from the shoulders (z = NECK_FROM) to the back of the skull, so it never kinks
-  const NECK_FROM = .44, NECK_LONG = .66, NECK_HIGH = .16;
-  const NECK = {
-    uNeckP: { value: V(NECK_HIGH, NECK_FROM, NECK_LONG) }, uNeckA: { value: new THREE.Vector4(1, 0, 0, 0) }, uReach: { value: 0 }, uJaw: { value: 0 }, uPuff: { value: 0 }, uBlink: { value: 0 }, uFold: { value: 0 }
-  };
-  const NECK_GLSL = /* glsl */`
-    uniform vec3 uNeckP;uniform vec4 uNeckA;uniform float uReach,uJaw,uPuff;
-    vec3 rot(vec3 v,vec3 k,float a){float c=cos(a),s=sin(a);return v*c+cross(k,v)*s+k*dot(k,v)*(1.-c);}
-    float neckW(float z){return clamp((z-uNeckP.y)/uNeckP.z,0.,1.);}
-    // w: how far along the neck this part is rooted
-    vec3 neck(vec3 p,float w){vec3 k=uNeckA.xyz,e=vec3(0.,0.,1.);float A=uNeckA.w,f=A*w,L=uNeckP.z;
-      vec3 c=A<1e-3?e*L*w:L/A*(e*sin(f)+cross(k,e)*(1.-cos(f))+k*k.z*(f-sin(f)));
-      return vec3(0.,uNeckP.x,uNeckP.y)+c+rot(p-vec3(0.,uNeckP.x,uNeckP.y+L*w)+e*uReach*w,k,f);}
-    vec3 neckN(vec3 n,float w){return rot(n,uNeckA.xyz,uNeckA.w*w);}`;
-
   const FEATHER_VS = /* glsl */`
-    attribute vec4 iO,iS,iD,iP;   // root+bend, side+asymmetry, direction+normal sign, kind/hue/white/seed
-    varying vec2 vF;varying vec3 vN,vW,vB,vD;varying vec4 vP;
+    attribute vec4 iO,iS,iD,iP;   // root+bend, side, direction+normal sign, kind/hue/white/seed
+    #ifdef LOOSE
+    attribute vec3 iT;            // where the root goes when she pulls her feathers tight
+    #endif
+    varying vec2 vF;varying vec3 vN,vW,vB,vD;varying vec4 vP;varying float vShut;   // how far this wing is shut
     ${NECK_GLSL}
     void main(){
-      float x=position.x,z=position.z,kind=iP.x;
-      float prof=kind<.5? .5+.5*smoothstep(0.,.35,z) : mix(.32,1.,smoothstep(0.,.45,z));
-      float tip=kind<.5?.62:(kind<1.5?.72:.8);
-      float q=clamp((z-tip)/(1.-tip),0.,1.);prof*=sqrt(max(0.,1.-q*q));
-      if(kind>.5&&kind<1.5)prof*=1.-.3*smoothstep(.45,.75,z);       // the fingers narrow towards the tip
-      float w=length(iS.xyz),L=length(iD.xyz);
-      vec3 S=iS.xyz/w,D=iD.xyz/L,N=normalize(cross(D,S))*iD.w;
-      float sx=x*(x>0.?1.-iS.w:1.+iS.w*.35);
-      float camber=kind<.5?.45:.22,bend=iO.w;
-      vec3 p=iO.xyz+S*sx*w*prof+N*(w*camber*(1.-x*x)*prof+L*bend*z*z)+D*L*z*(1.-.3*bend*bend*z);
-      vec3 n=normalize(N-D*2.*bend*z+S*2.*camber*x*prof);
-      vec3 d=normalize(D+N*2.*bend*z);
-      if(kind<.5){float nw=neckW(iO.z);p+=N*uPuff*z*w;p=neck(p,nw);n=neckN(n,nw);d=neckN(d,nw);S=neckN(S,nw);}
-      vF=vec2(x,z);vP=iP;
-      vN=mat3(modelMatrix)*n;vD=mat3(modelMatrix)*d;vB=mat3(modelMatrix)*S;
+      float x=position.x,z=position.z,w=length(iS.xyz),L=length(iD.xyz);
+      vec3 S=iS.xyz/max(w,1e-5),D=iD.xyz/max(L,1e-5),N=normalize(cross(D,S))*iD.w;
+      float bend=iO.w,camber=iP.x>3.5?.30:.16;
+      vec3 p=iO.xyz+S*x*w+N*(w*camber*(1.-x*x)+L*bend*z*z)+D*L*z*(1.-.3*bend*bend*z);
+      vec3 n=normalize(N-D*2.*bend*z+S*2.*camber*x),d=normalize(D+N*2.*bend*z);
+      #ifdef LOOSE
+      float nw=neckW(iO.z);p+=iT*(1.-uLoose)+N*max(uLoose-1.,0.)*z*L*.55;float ta=tailA(iO.z);p=tail(p,ta);n=tailN(n,ta);d=tailN(d,ta);p=neck(p,nw);n=neckN(n,nw);d=neckN(d,nw);S=neckN(S,nw);
+      #endif
+      vF=vec2(x,z);vP=iP;vShut=iS.w;vN=mat3(modelMatrix)*n;vD=mat3(modelMatrix)*d;vB=mat3(modelMatrix)*S;
       vec4 W=modelMatrix*vec4(p,1.);vW=W.xyz;gl_Position=projectionMatrix*viewMatrix*W;}`;
-
   const FEATHER_FS = /* glsl */`
-    varying vec2 vF;varying vec3 vN,vW,vB,vD;varying vec4 vP;uniform float uFold;
+    varying vec2 vF;varying vec3 vN,vW,vB,vD;varying vec4 vP;varying float vShut;uniform sampler2D tSheet;
     void main(){
-      if(uPass>.5){gl_FragColor=vec4(1.);return;}
-      float x=vF.x,z=vF.y,kind=vP.x,seed=vP.w;
-      vec3 V=normalize(cameraPosition-vW),N=normalize(vN);float side=1.;
-      if(dot(N,V)<0.){N=-N;side=-1.;}
-      vec3 B=normalize(vB*sign(x)+vD*.75);
-      // barbs: fine diagonal ribs that melt away before they can shimmer
-      float bp=(z*(kind<.5?16.:62.)-abs(x)*(kind<.5?4.:7.))*6.2832;float fw=fwidth(bp);
-      float keep=1.-smoothstep(1.2,3.2,fw);float rib=sin(bp)*keep;
-      N=normalize(N+vD*rib*.13);
-      float tone=.75+.5*h11(seed*91.7);
-      // pattern
-      float white=vP.z,coat=kind<.5?.17:1.;vec3 dark=vec3(.011,.013,.019)*tone;float h=vP.y,gloss=1.;
-      if(kind>.5&&kind<1.5){                                        // primaries: white inside, dark tip and edge
-        float wob=.03*sin(z*40.+seed*20.)+.02*sin(z*90.+seed*7.);
-        float m=smoothstep(.17,.23,z+wob)*(1.-smoothstep(.70,.75,z+.10*x*x+wob*.6));
-        m*=1.-smoothstep(.50,.62,x+wob*2.);m*=smoothstep(-.97,-.88,x);
-        white*=m*(1.-.92*uFold);dark=mix(dark,vec3(.03,.027,.028),.7);gloss=mix(.35,1.,1.-smoothstep(.3,.7,z));
-      }else if(kind>2.5){h=mix(vP.y,.36,smoothstep(0.,.3,z));h=mix(h,.60,smoothstep(.42,.72,z));h=mix(h,.86,smoothstep(.78,.96,z));gloss=1.8;}
-      else if(kind>1.5){h+=.10*z-.05*x;h=mix(h,.60+.05*z,uFold*.8);gloss=mix(1.,.34,uFold);}   // closed, a deep blue panel
-      vec3 cream=vec3(.86,.83,.75)*(.93+.07*rib)*(kind<.5?mix(.80,1.,smoothstep(.1,.7,z)):1.);
-      vec3 alb=mix(dark,cream,white);
-      // shaft and worn edges
-      float shaft=1.-smoothstep(.02,.055+fwidth(x),abs(x));
-      if(kind>.5){alb*=1.-.45*shaft*white;alb+=vec3(.02,.022,.025)*shaft*(1.-white);}
-      float edge=smoothstep(.72,1.,max(abs(x),smoothstep(.75,1.,z)));
-      float under=kind<.5?mix(.35,1.,smoothstep(.05,.6,z)):mix(.62,1.,smoothstep(0.,.3,z));
-      float lap=kind>1.5||kind<.5?1.-.35*smoothstep(.6,1.,-x)*(1.-white):1.;
-      // light
-      float sh=shadowAt(vW+N*.02,.004);
-      vec3 H=normalize(uKey+V),Hf=normalize(uFill+V);
-      float nl=dot(N,uKey),nf=dot(N,uFill),nv=clamp(dot(N,V),0.,1.);
-      float dif=max((nl+.2)/1.2,0.)*sh;
-      float thru=max(-nl,0.)*(.55*white+.05)*mix(.5,1.,sh);
-      vec3 c=alb*(uKeyCol*(dif+thru)+uFillCol*max((nf+.35)/1.35,0.)*.62+uAmb*(.75+.45*N.y));
-      float tb=dot(B,H),ts=pow(max(1.-tb*tb,0.),28.);
-      float tf=dot(B,Hf),tfs=pow(max(1.-tf*tf,0.),16.);
-      float s1=ts*max(nl,0.)*sh,s2=tfs*max(nf,0.);
-      float fr=pow(1.-nv,3.);
-      // thin film: colour slides with the angle between eye, feather and light
-      float hh=h+.13*(1.-nv)-.11*(1.-max(dot(N,H),0.))+.03*rib+(h11(seed*13.)-.5)*.05;
-      if(kind<2.5)hh=clamp(hh,.38,.40+.33*smoothstep(.40,.80,hh));
-      vec3 film=hue(hh);film=mix(vec3(dot(film,vec3(.33))),film,1.15);film=max(film,0.);
-      float vis=(1.-white)*gloss*under*lap*coat;
-      c+=film*vis*uSheen*(uKeyCol*(s1*.34+max(nl,0.)*sh*.045)+uFillCol*(s2*.13+max(nf,0.)*.05)+uAmb*(.22+fr*.9));
-      c+=vis*(uKeyCol*pow(max(dot(N,H),0.),60.)*sh*.12+vec3(.35,.5,.75)*fr*.10*(.5+.5*N.y));
-      c+=(1.-white)*edge*(uFillCol*.012+uKeyCol*.010*sh);
-      c*=mix(1.,under,.85)*lap;
-      gl_FragColor=done(c);}`;
+      float x=vF.x,z=vF.y,kind=floor(vP.x+.5),seed=vP.w;
+      vec3 t=texture2D(tSheet,vec2((kind+.5+x*.48)/8.,.004+z*.992)).rgb;
+      float cut=clamp((t.g-.45)/max(fwidth(t.g),.02)+.5,0.,1.);
+      if(uPass>.5){if(t.g<.5)discard;gl_FragColor=vec4(1.);return;}
+      if(cut<.04)discard;
+      vec3 V=normalize(cameraPosition-vW),N=normalize(vN);if(dot(N,V)<0.)N=-N;
+      vec3 S=normalize(vB),D=normalize(vD);
+      float tone=clamp(t.b+(h11(seed*91.7)-.5)*.25,0.,1.),white=vP.z,h=vP.y,gloss=1.,ao=1.;
+      if(kind<1.5){                                                 // primaries: white inside, dark at the root, tip and edge
+        float ext=vP.z,wob=.012*sin(z*70.+seed*20.)+.010*sin(z*31.+seed*47.);
+        float m=smoothstep(-.012,.012,z+wob-mix(.60,.20,ext)-.05*x)*(1.-smoothstep(-.012,.012,z+wob-mix(.84,.80,ext)+.05*x*x));
+        m*=smoothstep(-.30,-.24,x+wob)*(1.-smoothstep(.86,.93,x+wob));
+        white=m*(1.-vShut);gloss=mix(.55,.20,smoothstep(.25,.6,z));gloss=mix(gloss,.30,vShut);h=mix(h,.42,vShut);
+        N=normalize(N+S*(t.r-.5)*.5);
+      }else if(kind<2.5){                                           // secondaries: blue on the outer vane, black on the hidden one
+        gloss=mix(1.30,.28,smoothstep(-.1,.4,x));h+=.04*(1.-z)-.08*smoothstep(.8,1.,z);N=normalize(N+S*(t.r-.5)*.6);
+      }else if(kind<3.5){                                           // tail: green, through bronze and violet to a black tip
+        h=mix(.36,.27,smoothstep(0.,.55,z));h=mix(h,.08,smoothstep(.70,.80,z));h=mix(h,.97,smoothstep(.80,.87,z));
+        gloss=mix(1.9,2.0,smoothstep(.66,.80,z))*mix(1.,.15,smoothstep(.90,.96,z))*mix(1.,.30,smoothstep(-.1,.7,x));N=normalize(N+S*(t.r-.5)*.6);
+      }else if(kind<4.5){gloss=mix(.38,.85,step(.53,vP.y))*mix(1.,.55,smoothstep(.1,.6,x));N=normalize(N+S*(t.r-.5)*.35);}
+      else{gloss=.10;tone*=.6;ao=.7;N=normalize(N+S*(t.r-.5)*mix(.5,.18,white));}
+      ao*=mix(kind>3.5?.35:.55,1.,smoothstep(0.,.45,z))*mix(1.,.72,smoothstep(.55,1.,x)*step(kind,4.5));
+      vec3 B=normalize(S*sign(x)*(kind<4.5?.55:.12)+D);
+      vec3 c=plume(N,B,V,white,ao,tone,h,gloss,shadowAt(vW+N*.025,.005));
+      if(kind<4.5)c*=1.-mix(.45,.30,white)*smoothstep(.80,.95,t.b);           // the shaft
+      gl_FragColor=vec4(done(c).rgb,cut);}`;
 
-  /* ---------- beak, eyes, under-skin ---------- */
+  /* ---------- bill, eyes and legs ---------- */
   const HARD_VS = /* glsl */`
-    attribute vec4 aC;attribute vec2 aK;    // colour+gloss, jaw flag, neck weight
+    attribute vec4 aC;attribute float aJ;    // colour+gloss, 1 on the lower bill
     varying vec3 vN,vW,vC;varying float vG;varying vec3 vL;
     ${NECK_GLSL}
     void main(){vec3 p=position,n=normal;
-      if(aK.x>.5){vec3 h=vec3(0.,.215,1.36);p=h+rot(p-h,vec3(1,0,0),uJaw);n=rot(n,vec3(1,0,0),uJaw);}
-      vL=position;p=neck(p,aK.y);n=neckN(n,aK.y);
+      if(aJ>.5){vec3 h=vec3(${MADE.jaw.map((v) => v.toFixed(4)).join(',')});p=h+rot(p-h,vec3(1,0,0),uJaw);n=rot(n,vec3(1,0,0),uJaw);}
+      vL=position;p=neck(p,1.);n=neckN(n,1.);
       vN=mat3(modelMatrix)*n;vC=aC.rgb;vG=aC.a;vec4 W=modelMatrix*vec4(p,1.);vW=W.xyz;gl_Position=projectionMatrix*viewMatrix*W;}`;
   const HARD_FS = /* glsl */`
     varying vec3 vN,vW,vC;varying float vG;varying vec3 vL;uniform float uBlink;
@@ -221,69 +206,22 @@ const Bird = (() => {
       vec3 N=normalize(vN),V=normalize(cameraPosition-vW);if(dot(N,V)<0.)N=-N;
       if(vG<.9)N=normalize(N+.10*(vec3(vn(vL.yz*vec2(90.,22.)),vn(vL.xz*vec2(80.,24.)),0.)-.5));
       float sh=shadowAt(vW+N*.02,.004),nl=max(dot(N,uKey),0.)*sh,nf=max(dot(N,uFill)*.8+.2,0.);
-      vec3 H=normalize(uKey+V),Hf=normalize(uFill+V);float fr=.04+.6*pow(1.-max(dot(N,V),0.),4.);
-      float pw=mix(24.,420.,vG);
+      vec3 H=normalize(uKey+V),Hf=normalize(uFill+V);float fr=.035+.5*pow(1.-max(dot(N,V),0.),4.),pw=mix(24.,520.,vG*vG);
       vec3 c=vC*(uKeyCol*nl+uFillCol*nf*.7+uAmb);
-      c+=uKeyCol*pow(max(dot(N,H),0.),pw)*sh*3.*vG*vG+uFillCol*pow(max(dot(N,Hf),0.),pw)*4.*vG*vG;
-      c+=env(reflect(-V,N))*fr*1.3*vG;
+      c+=uKeyCol*pow(max(dot(N,H),0.),pw)*sh*3.*vG*vG*mix(.28,1.,step(.9,vG))+uFillCol*pow(max(dot(N,Hf),0.),pw)*vG*vG*.5;
+      c+=env(reflect(-V,N))*fr*1.2*vG*mix(.75,1.,sh);
       // the third eyelid, a pale film that slides back from the bill side
-      if(vG>.9&&uBlink>.01)c=mix(c,vec3(.30,.33,.36)*(uKeyCol*(nl*.6+.1)+uFillCol*nf*.4+uAmb),smoothstep(0.,.012,vL.z-(1.275-.125*uBlink)));
+      if(vG>.9&&uBlink>.01)c=mix(c,vec3(.30,.33,.36)*(uKeyCol*(nl*.6+.1)+uFillCol*nf*.4+uAmb),smoothstep(0.,.012,vL.z-(${(MADE.eyeZ + .064).toFixed(4)}-.13*uBlink)));
       gl_FragColor=done(c);}`;
-
-  function hardParts() {
-    const pos = [], nor = [], col = [], k = [], idx = [];
-    const add = (geo, c, gloss, jaw, neck, m) => {
-      if (m) geo.applyMatrix4(m);
-      const o = pos.length / 3, p = geo.attributes.position, n = geo.attributes.normal;
-      for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); const cc = typeof c === 'function' ? c(p.getX(i), p.getY(i), p.getZ(i)) : c; col.push(...cc, gloss); k.push(jaw, typeof neck === 'function' ? neck(p.getZ(i)) : neck); }
-      for (const i of geo.index.array) idx.push(o + i);
-    };
-    const loft = (n, m, f) => {
-      const p = [], ix = [];
-      for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) p.push(...f(i / n, j / m * Math.PI * 2));
-      for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const a = i * (m + 1) + j, b = a + m + 1; ix.push(a, b, a + 1, b, b + 1, a + 1); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals(); return g;
-    };
-    // skin below the feathers, so no gap ever shows through
-    add(loft(60, 30, (t, a) => { const z = lerp(-1.25, 1.5, t), p = skin(z, a), n = skinN(z, a); return [p.x - n.x * .02, p.y - n.y * .02, p.z]; }),
-      (x, y, z) => { const r = ring(z), th = Math.atan2(x / r[1], (y - r[0]) / (y > r[0] ? r[2] : r[3])); const w = coat(z, th); return [lerp(.01, .6, w), lerp(.012, .57, w), lerp(.018, .5, w)]; }, 0, 0, (z) => clamp((z - NECK_FROM) / NECK_LONG, 0, 1));
-    const dark = [.022, .023, .027];
-    add(loft(18, 18, (t, a) => {                       // upper bill: stout, with a small hooked tip
-      const w = .088 * Math.pow(1 - t, .62) + .004, up = .098 * Math.pow(1 - Math.pow(t, 1.9), .8) + .004, c = Math.cos(a);
-      return [w * Math.sin(a), .232 - .058 * Math.pow(t, 2.6) + (c > 0 ? up * Math.pow(c, .85) : .012 * c * (1 - t)), 1.36 + .455 * t];
-    }), dark, .55, 0, 1);
-    add(loft(14, 16, (t, a) => {
-      const w = .078 * Math.pow(1 - t, .6) + .003, dn = .062 * Math.pow(1 - t, .7) + .003, c = Math.cos(a);
-      return [w * Math.sin(a), .214 - .03 * t * t + (c > 0 ? .008 * c : dn * c), 1.36 + .415 * t];
-    }), dark, .5, 1, 1);
-    for (const s of [1, -1]) {
-      const p = skin(1.215, rad(70)), n = skinN(1.215, rad(70));
-      const e = new THREE.SphereGeometry(.052, 20, 14), lid = new THREE.TorusGeometry(.05, .010, 8, 22);
-      lid.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), V(n.x, n.y, n.z)));
-      e.translate(p.x + n.x * .002, p.y, p.z + n.z * .002); lid.translate(p.x + n.x * .028, p.y + n.y * .028, p.z + n.z * .028);
-      const c0 = p.clone().addScaledVector(n, .054);
-      const iris = (x, y, z) => { const d = Math.hypot(x - c0.x, y - c0.y, z - c0.z); return d < .024 ? [.003, .003, .004] : d < .05 ? [.085, .04, .018] : [.01, .008, .008]; };
-      if (s < 0) { for (const g of [e, lid]) { g.scale(-1, 1, 1); g.computeVertexNormals(); if (g === e) { const nn = g.attributes.normal; for (let i = 0; i < nn.count; i++) nn.setXYZ(i, -nn.getX(i), -nn.getY(i), -nn.getZ(i)); } } }
-      add(e, (x, y, z) => iris(Math.abs(x), y, z), 1, 0, 1);
-      add(lid, [.03, .032, .038], .35, 0, 1);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('aC', new THREE.Float32BufferAttribute(col, 4)); g.setAttribute('aK', new THREE.Float32BufferAttribute(k, 2)); g.setIndex(idx);
-    return g;
-  }
-
-  /* ---------- legs: tapered rods between points ---------- */
   const ROD_VS = /* glsl */`
     attribute vec4 iA,iB;attribute vec3 iC;varying vec3 vN,vW,vC,vL;varying float vG;
     void main(){vec3 d=iB.xyz-iA.xyz;float L=length(d);d/=max(L,1e-5);
       vec3 u=normalize(cross(d,abs(d.y)>.9?vec3(1,0,0):vec3(0,1,0))),v=cross(d,u);
       float r=mix(iA.w,iB.w,position.y);vec3 n=u*position.x+v*position.z;
       vec3 p=iA.xyz+d*L*position.y+n*r+d*normal.y*r*.8;
-      vN=mat3(modelMatrix)*normalize(n+d*normal.y);vC=iC;vG=.35;vL=p*3.;
+      vN=mat3(modelMatrix)*normalize(n+d*normal.y);vC=iC;vG=.42;vL=vec3(position.x*.2,position.y*L*3.,position.y*L*4.)+iA.xyz;
       vec4 W=modelMatrix*vec4(p,1.);vW=W.xyz;gl_Position=projectionMatrix*viewMatrix*W;}`;
   function rodGeometry(n, sides = 8) {
-    const c = new THREE.CylinderGeometry(1, 1, 1, sides, 1, true); c.translate(0, .5, 0);
     const p = [], nn = [], ix = [];
     const R = [[0, .02, -1], [0, .7, -.7], [0, 1, 0], [1, 1, 0], [1, .7, .7], [1, .02, 1]];
     for (const [y, r, ny] of R) for (let j = 0; j <= sides; j++) { const a = j / sides * Math.PI * 2; p.push(Math.cos(a) * r, y, Math.sin(a) * r); nn.push(0, ny, 0); }
@@ -294,80 +232,15 @@ const Bird = (() => {
     g.instanceCount = n; return g;
   }
 
-  /* ---------- lay the coat ---------- */
-  function coatFeathers(sparse) {
-    const out = [];
-    const put = (p, n, d, len, w, bend, h, white, asym = 0) => {
-      const D = d.clone().addScaledVector(n, -d.dot(n)).normalize().addScaledVector(n, .16).normalize();
-      const S = new THREE.Vector3().crossVectors(n, D).normalize();
-      const N = new THREE.Vector3().crossVectors(D, S);
-      out.push({ o: p, s: S.multiplyScalar(w), d: D.multiplyScalar(len), sg: Math.sign(N.dot(n)), bend, p: [0, h, white, rnd()], asym });
-    };
-    const eye = skin(1.215, rad(70));
-    for (let z = -1.12, row = 0; z < 1.5; row++) {
-      const sp = (z > .75 ? lerp(.040, .024, sstep(.8, 1.4, z)) : lerp(.062, .044, sstep(.2, .8, z))) * sparse;
-      const r = ring(z), per = Math.PI * (r[1] + (r[2] + r[3]) / 2), n = Math.max(6, Math.round(per / (sp * 1.05)));
-      for (let i = 0; i < n; i++) {
-        const th = ((i + (row % 2) * .5 + (rnd() - .5) * .35) / n) * Math.PI * 2 - Math.PI, zz = z + (rnd() - .5) * sp * .5;
-        const p = skin(zz, th), nn = skinN(zz, th);
-        const ax = V(Math.abs(p.x), p.y, p.z);
-        if (ax.distanceTo(eye) < .058) continue;
-        if (z > 1.46) continue;
-        const back = skin(zz - .03, th).sub(p); back.y -= Math.abs(Math.sin(th)) * .004;
-        const k = z < -.6 ? 1.5 : 1;
-        put(p, nn, back, sp * 3.1 * k * (.85 + rnd() * .3), sp * .80 * k, -.10, coatHue(zz, th), coat(zz, th));
-      }
-      z += sp * .82;
-    }
-    for (const s of [1, -1]) {                          // the bold white shoulder stripes
-      for (let row = 0; row < 5; row++) for (let i = 0; i < 13; i++) {
-        const t = i / 12, z = lerp(.50, -.16, t) + (rnd() - .5) * .03, th = rad(lerp(50, 38, t) + (row - 2) * 6.4 * (1 - .35 * t));
-        const p = skin(z, th * s), n = skinN(z, th * s); p.addScaledVector(n, .075 + .012 * Math.sin(t * 3.14) + .004 * row);
-        put(p, n, V(s * .10, -.05, -1), lerp(.20, .36, t), .062, -.12, .6, 1);
-      }
-      for (let row = 0; row < 3; row++) for (let i = 0; i < 9; i++) {  // tail coverts
-        const th = rad((i - 4) * 19) * 1, z = -.80 - row * .13, p = skin(z, th), n = skinN(z, th);
-        if (s > 0) put(p, n, V(p.x * .5, 0, -1), .34, .07, -.05, .5, 0);
-      }
-    }
-    return out;
-  }
-
-  /* ---------- wing plan ---------- */
-  const HUM = .46, FORE = .66, HAND = .44;
-  const WING = [];
-  (() => {
-    const f = (o) => { if (o.kind === 2) { o.len *= .92 + rnd() * .16; o.w *= .95 + rnd() * .12; o.ang += (rnd() - .5) * 5; o.t += (rnd() - .5) * .012; } WING.push({ up: 0, fwd: 0, hue: .6, white: 0, roll: .10, stiff: 1, asym: 0, foldAng: -92, ...o }); };
-    const PL = [1.02, 1.08, 1.15, 1.22, 1.28, 1.33, 1.33, 1.25, 1.06, .74];
-    for (let i = 0; i < 10; i++) f({ seg: 2, t: .06 + i * .1, ang: lerp(-80, -13, Math.pow(i / 9, .92)), len: PL[i], w: lerp(.105, .078, i / 9), up: -.004 * i, kind: 1, hue: .62, white: 1, asym: .38, roll: .13, stiff: 1.5, foldAng: -90 + i * .5, flex: 1 });
-    for (let i = 0; i < 10; i++) f({ seg: 1, t: .04 + i * .1, ang: lerp(-99, -83, i / 9), len: lerp(.80, 1.0, i / 9), w: .112, up: .022 - .002 * i, kind: 2, hue: .56 + .05 * i / 9, asym: .2, flex: .5, foldAng: -91.5 });
-    for (let i = 0; i < 5; i++) f({ seg: 0, t: .28 + i * .17, ang: lerp(-101, -97, i / 4), len: lerp(.62, .78, i / 4), w: .115, up: .035 - .003 * i, kind: 2, hue: .54, flex: .4, foldAng: -93 });
-    for (let i = 0; i < 9; i++) f({ seg: 2, t: .04 + i * .11, ang: lerp(-79, -20, i / 8), len: .50 - .02 * i, w: .076, up: .030, kind: 2, hue: .57, asym: .2, flex: .3, foldAng: -90 });
-    for (let i = 0; i < 13; i++) f({ seg: 1, t: .0 + i * .08, ang: lerp(-99, -82, i / 12), len: .48, w: .084, up: .052, kind: 2, hue: .52, flex: .3, foldAng: -91 });
-    for (let i = 0; i < 9; i++) f({ seg: 0, t: .02 + i * .12, ang: -98, len: .44, w: .085, up: .062, kind: 2, hue: .52, flex: .2, foldAng: -93 });
-    const rows = [[.32, .068, .070, 0, .46], [.24, .060, .086, .03, .50], [.17, .050, .094, .06, .56], [.13, .044, .088, .085, .62], [.12, .040, .058, .125, .64]];
-    rows.forEach(([len, w, up, fwd, hue], r) => {
-      const n = 11 + r * 2;
-      for (let i = 0; i < n; i++) f({ seg: 1, t: (i + (r % 2) * .5) / n, ang: lerp(-98, -84, i / n), len, w, up, fwd, kind: 2, hue: hue + rnd() * .05, foldAng: -92 });
-      for (let i = 0; i < 8; i++) f({ seg: 2, t: (i + (r % 2) * .5) / 8, ang: lerp(-80, -34, i / 8), len: len * .8, w: w * .9, up: up - .014, fwd: fwd * .75, kind: 2, hue: hue + .05, foldAng: -91 });
-      for (let i = 0; i < 8; i++) f({ seg: 0, t: (i + (r % 2) * .5) / 8, ang: -97, len, w, up: up + .004, fwd, kind: 2, hue: hue + .02, foldAng: -93 });
-    });
-    // underside
-    [[.46, .085, -.022, 0], [.30, .070, -.040, .02], [.19, .056, -.052, .055], [.13, .045, -.044, .085], [.12, .042, -.018, .118]].forEach(([len, w, up, fwd], r) => {
-      const c = { up, fwd, w, kind: 2, hue: .60, roll: -.06, foldAng: -91 };
-      for (let i = 0; i < 12; i++) f({ ...c, seg: 1, t: (i + (r % 2) * .5) / 12, ang: lerp(-98, -83, i / 12), len });
-      for (let i = 0; i < 8; i++) f({ ...c, seg: 2, t: (i + (r % 2) * .5) / 8, ang: lerp(-80, -26, i / 8), len: len * .85, w: w * .9 });
-      for (let i = 0; i < 8; i++) f({ ...c, seg: 0, t: (i + (r % 2) * .5) / 8, ang: -98, len: len * 1.05 });
-    });
-    // alula
-    for (let i = 0; i < 3; i++) f({ seg: 2, t: .06 + i * .03, ang: -30 + i * 7, len: .34 - .05 * i, w: .05, up: .085 + .006 * i, fwd: .05, kind: 2, hue: .7, foldAng: -88 });
-  })();
-
-  const TAIL = [];
-  for (let i = 0; i < 12; i++) {
-    const k = i - 5.5, a = Math.abs(k) / 5.5;
-    TAIL.push({ k: k / 5.5, len: lerp(2.55, 1.22, Math.pow(a, .85)), w: lerp(.135, .115, a), up: .016 * (6 - Math.abs(k)) });
-  }
+  /* ---------- wing and tail plan ---------- */
+  const HUM = .46, FORE = .64, HAND = .50;
+  const table = (s, n) => { const a = floats(s), out = []; for (let i = 0; i < a.length; i += n) out.push(a.subarray(i, i + n)); return out; };
+  const WING = table(MADE.wing, MADE.wingSize).map((a) => ({
+    kind: a[0], seg: a[1], t: a[2], ang: a[3], len: a[4], w: a[5], up: a[6], fwd: a[7], hue: a[8], white: a[9], roll: a[10], flex: a[11],
+    fo: V(a[12], a[13], a[14]), fd: V(a[15], a[16], a[17]), fn: V(a[18], a[19], a[20]), sag: a[21], lining: a[22] > .5
+  }));
+  const TAIL = table(MADE.tail, 4).map(([k, len, w, up]) => ({ k, len, w, up }));
+  const TROUSERS = 22;                    // black feathers down each shank
 
   function restPose() {
     return {
@@ -378,94 +251,131 @@ const Bird = (() => {
     };
   }
 
-  // sparse: 1 is every feather, 1.5 is under half of them, for when she is small
+  // sparse: above 1 she has fewer loose feathers, for when she is small
   function create({ sparse = 1 } = {}) {
     seedN = 7;
     const root = new THREE.Group(); root.matrixAutoUpdate = false;
-    const mat = litMaterial(FEATHER_VS, FEATHER_FS, NECK), hard = litMaterial(HARD_VS, HARD_FS, NECK), rodM = litMaterial(ROD_VS, HARD_FS, NECK);
+    // These hold her pose, so each bird has her own
+    const own = Object.fromEntries(Object.entries(NECK).map(([k, u]) => [k, { value: u.value && u.value.clone ? u.value.clone() : u.value }]));
+    const soft = { alphaToCoverage: true };
+    const bodyM = litMaterial(BODY_VS, BODY_FS, own), hard = litMaterial(HARD_VS, HARD_FS, own), rodM = litMaterial(ROD_VS, HARD_FS, own);
+    const mat = litMaterial(FEATHER_VS, FEATHER_FS, own, soft), looseM = litMaterial(FEATHER_VS, FEATHER_FS, own, { ...soft, defines: { LOOSE: 1 } });
+    // Soft edges leave part of a pixel's worth of see-through behind. This goes over all she covers and makes it solid
+    const seal = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,.99999,1.);}', fragmentShader: 'void main(){gl_FragColor=vec4(1.);}', transparent: true, depthWrite: false, depthFunc: THREE.GreaterDepth,
+      blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor
+    }));
+    seal.frustumCulled = false; seal.renderOrder = 9; root.add(seal);
+    const textures = [];
+    const ready = load().then((maps) => {
+      maps.forEach((m, i) => {
+        const x = new THREE.Texture(m); x.flipY = false; x.generateMipmaps = true; x.minFilter = THREE.LinearMipmapLinearFilter; x.magFilter = THREE.LinearFilter; x.anisotropy = 4;
+        if (i < 2) x.wrapS = THREE.RepeatWrapping;
+        x.needsUpdate = true; textures.push(x); own[['tNormal', 'tPattern', 'tSheet'][i]].value = x;
+      });
+    });
     const inst = (g, n, dyn) => { for (const k of ['iO', 'iS', 'iD', 'iP']) { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); if (dyn && k !== 'iP') a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); } g.instanceCount = n; };
     const mesh = (g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.layers.enable(1); root.add(o); return o; };
+    const plain = (d, sizes) => { const g = new THREE.BufferGeometry(); for (const [k, name, n] of sizes) g.setAttribute(name, new THREE.BufferAttribute(floats(d[k]), n)); g.setIndex(new THREE.BufferAttribute(shorts(d.i), 1)); return g; };
 
-    const coatList = coatFeathers(sparse), cg = vaneGeometry(4, 2); inst(cg, coatList.length);
-    coatList.forEach((f, i) => {
-      cg.attributes.iO.setXYZW(i, f.o.x, f.o.y, f.o.z, f.bend); cg.attributes.iS.setXYZW(i, f.s.x, f.s.y, f.s.z, f.asym);
-      cg.attributes.iD.setXYZW(i, f.d.x, f.d.y, f.d.z, f.sg); cg.attributes.iP.setXYZW(i, ...f.p);
-    });
-    mesh(cg, mat); mesh(hardParts(), hard);
+    mesh(plain(MADE.body, [['p', 'position', 3], ['n', 'normal', 3], ['t', 'aT', 3], ['uv', 'uv', 2]]), bodyM);
+    mesh(plain(MADE.hard, [['p', 'position', 3], ['n', 'normal', 3], ['c', 'aC', 4], ['k', 'aJ', 1]]), hard);
 
-    const NW = WING.length * 2 + TAIL.length, wg = vaneGeometry(12, 4); inst(wg, NW, true);
+    const coat = table(MADE.loose, MADE.looseSize).filter((f) => sparse <= 1 || f[12] !== KIND.contour || rnd() < 1 / sparse), cg = vaneGeometry(4, 2);
+    inst(cg, coat.length); cg.setAttribute('iT', new THREE.InstancedBufferAttribute(new Float32Array(coat.length * 3), 3));
+    coat.forEach((f, i) => { ['iO', 'iS', 'iD', 'iP'].forEach((k, j) => cg.attributes[k].array.set(f.subarray(j * 4, j * 4 + 4), i * 4)); cg.attributes.iT.array.set(f.subarray(16, 19), i * 3); });
+    mesh(cg, looseM);
+
+    const NT = WING.length * 2, NL = NT + TAIL.length, NW = NL + 2 * TROUSERS, wg = vaneGeometry(9, 2); inst(wg, NW, true);
     WING.forEach((f, i) => { for (const s of [0, 1]) wg.attributes.iP.setXYZW(i + s * WING.length, f.kind, f.hue + (rnd() - .5) * .04, f.white, rnd()); });
-    TAIL.forEach((f, i) => wg.attributes.iP.setXYZW(WING.length * 2 + i, 3, .5, 0, rnd()));
+    TAIL.forEach((f, i) => wg.attributes.iP.setXYZW(NT + i, KIND.tail, .3, 0, rnd()));
+    const shank = Array.from({ length: TROUSERS }, (_, i) => ({ t: .02 + .62 * Math.floor(i / 6) / 3 + rnd() * .06, a: (i % 6 + .5 * (Math.floor(i / 6) % 2) + rnd() * .3) / 6 * Math.PI * 2 }));
+    for (let i = 0; i < 2 * TROUSERS; i++) wg.attributes.iP.setXYZW(NL + i, KIND.contour, .6, 0, rnd());
     mesh(wg, mat);
-    const LIMBS = 6 + 2 * (2 + 4 * 3), lg = rodGeometry(LIMBS); mesh(lg, rodM);
+    const LIMBS = 6 + 2 * (3 + 4 * 5), lg = rodGeometry(LIMBS); mesh(lg, rodM);
 
     const O = wg.attributes.iO.array, S = wg.attributes.iS.array, D = wg.attributes.iD.array;
     const X = V(1, 0, 0), Y = V(0, 1, 0), Z = V(0, 0, 1);
     const q = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], qt = new THREE.Quaternion(), qa = new THREE.Quaternion();
     const p = [V(0, 0, 0), V(0, 0, 0), V(0, 0, 0), V(0, 0, 0)], o = V(0, 0, 0), d = V(0, 0, 0), n = V(0, 0, 0), s = V(0, 0, 0), a = V(0, 0, 0);
     const TIPS = [V(0, 0, 0), V(0, 0, 0)];
-    let limb = 0;
+    let limb = 0, loose = 1;
     const rod = (A, B, ra, rb, c) => { lg.attributes.iA.setXYZW(limb, A.x, A.y, A.z, ra); lg.attributes.iB.setXYZW(limb, B.x, B.y, B.z, rb); lg.attributes.iC.setXYZ(limb, ...c); limb++; };
 
+    // Up to about half shut the arm folds at its joints; from there each feather slides to its own place in the shut wing
     function wing(side, P, base) {
-      const fo = P.fold, fk = sstep(0, 1, fo), sg = side ? -1 : 1;
-      const flap = lerp(P.flap[side], rad(-71), fk);
+      const fo = clamp(P.folds ? P.folds[side] : P.fold, 0, 1), fk = sstep(0, 1, fo) * .92, lay = sstep(.42, 1, fo), sg = side ? -1 : 1;
+      const flap = lerp(P.flap[side], rad(-62), fk), wrist = P.wrist, elbow = P.elbow;
       q[0].setFromAxisAngle(Z, flap).multiply(qt.setFromAxisAngle(X, lerp(P.twist * .5, .10, fk)));
-      q[1].copy(q[0]).multiply(qt.setFromAxisAngle(Z, P.elbow * (1 - fk))).multiply(qt.setFromAxisAngle(X, P.twist * .5 * (1 - fk)));
-      q[2].copy(q[1]).multiply(qt.setFromAxisAngle(Z, P.wrist * (1 - fk))).multiply(qt.setFromAxisAngle(X, P.twist * .6 * (1 - fk)));
-      const sw = P.sweep * (1 - fk);
-      const ang = [lerp(rad(-14) + sw, rad(-88), fk), lerp(rad(15) + sw * 1.2, rad(84), fk), lerp(rad(-5) + sw * 1.6, rad(-87), fk)];
-      p[0].set(lerp(.20, .33, fk), lerp(.17, .20, fk), lerp(.40, .43, fk));
+      q[1].copy(q[0]).multiply(qt.setFromAxisAngle(Z, elbow * (1 - fk))).multiply(qt.setFromAxisAngle(X, P.twist * .5 * (1 - fk)));
+      q[2].copy(q[1]).multiply(qt.setFromAxisAngle(Z, wrist * (1 - fk))).multiply(qt.setFromAxisAngle(X, P.twist * .6 * (1 - fk)));
+      const sw = P.sweep * (1 - fk), hand = (P.hand || 0) * (1 - fk) ;          // hand: the wrist swept back, feathers closing with it
+      const ang = [lerp(rad(-14) + sw - hand * .35, rad(-88), fk), lerp(rad(15) + sw * 1.2 + hand * .35, rad(84), fk), lerp(rad(-5) + sw * 1.6 - hand, rad(-87), fk)];
+      p[0].set(lerp(.22, .33, fk), lerp(.20, .20, fk), lerp(.42, .43, fk));
       const L = [HUM, FORE, HAND];
       for (let i = 0; i < 3; i++) p[i + 1].copy(a.set(Math.cos(ang[i]), 0, Math.sin(ang[i])).applyQuaternion(q[i])).multiplyScalar(L[i]).add(p[i]);
+      const wide = lerp(.86, 1, Math.min(loose, 1)), shut = sstep(.6, 1, fo);
       WING.forEach((f, i) => {
-        const g = f.seg;
+        const g = f.seg, long = f.kind < 3;
         // neighbouring segments share their turn near the joints, so the vanes stay one surface
         qa.copy(q[g]);
         if (g === 1 && f.t > .6) qa.slerp(q[2], (f.t - .6) * .9); else if (g === 2 && f.t < .3) qa.slerp(q[1], (.3 - f.t) * 1.2);
         else if (g === 1 && f.t < .3) qa.slerp(q[0], (.3 - f.t) * 1.2);
-        const fan = f.ang + sw * 57.3 * (g === 2 ? 1.3 : .7);
-        const an = rad(lerp(fan, f.foldAng, fk)) + (f.kind === 1 ? Math.sin(P.t * 31 + i * 1.7) * .012 * P.ruffle : 0);
+        const fan = f.ang + sw * (g === 2 ? 1.3 : .7) - (g === 2 ? hand * (.55 + .75 * f.t) : hand * .15 * f.t);
+        const an = lerp(Math.max(fan, rad(-112)), rad(-92), fk) + (f.kind < 2 ? Math.sin(P.t * 31 + i * 1.7) * .012 * P.ruffle : 0);
         d.set(Math.cos(an), 0, Math.sin(an)).applyQuaternion(qa); n.copy(Y).applyQuaternion(qa);
-        s.crossVectors(d, n);
-        o.lerpVectors(p[g], p[g + 1], f.t).addScaledVector(n, f.up * lerp(1, 1.15, fk) + fk * (f.up < -.01 && f.kind !== 1 ? .02 : g === 2 ? -.045 : g === 1 ? -.012 * f.t : .012)).addScaledVector(a.set(0, 0, 1).applyQuaternion(qa), f.fwd * (1 - .6 * fk))
-          .addScaledVector(a.set(1, 0, 0).applyQuaternion(qa), fk * (g === 0 ? -.05 + f.w * .5 : g === 1 ? lerp(.0, .17, f.t) : lerp(.10, .15, f.t)));
-        const roll = lerp(f.roll, .16, fk), W = f.w * (f.up < -.01 && f.kind !== 1 ? 1 - .96 * fk : 1);   // lining feathers vanish into the closed wing
+        o.lerpVectors(p[g], p[g + 1], f.t).addScaledVector(n, f.up).addScaledVector(a.set(0, 0, 1).applyQuaternion(qa), f.fwd * (1 - .6 * fk));
+        let roll = f.roll, W = f.w, flex = f.flex, bend = P.bend * flex * (g === 2 ? .5 + f.t * .8 : .35) + (f.kind < 2 ? -.03 : -.05);
+        if (lay > 0) {
+          a.copy(f.fo); a.x *= wide; o.lerp(a, lay); d.lerp(f.fd, lay).normalize(); n.lerp(f.fn, lay).normalize();
+          roll = lerp(roll, .05, lay); bend = lerp(bend, f.sag, lay); if (f.lining) W *= 1 - .97 * lay;      // lining feathers vanish into the shut wing
+          if (long) W *= 1 - .22 * lay;
+        }
+        bend += P.ruffle * .02 * Math.sin(P.t * 37 + i * 2.3) * flex;
+        n.addScaledVector(d, -n.dot(d)).normalize(); s.crossVectors(d, n);
         s.multiplyScalar(Math.cos(roll)).addScaledVector(n, Math.sin(roll));
-        const flex = f.flex || 0, bend = (P.bend * flex * (g === 2 ? .5 + f.t * .8 : .35) + (f.kind === 1 ? -.03 : -.05)) * (1 - fk) - .035 * fk
-          + P.ruffle * .02 * Math.sin(P.t * 37 + i * 2.3) * flex;
         const e = (base + i) * 4;
         O[e] = o.x * sg; O[e + 1] = o.y; O[e + 2] = o.z; O[e + 3] = bend;
-        S[e] = s.x * sg * W; S[e + 1] = s.y * W; S[e + 2] = s.z * W; S[e + 3] = f.asym;
-        D[e] = d.x * sg * f.len; D[e + 1] = d.y * f.len; D[e + 2] = d.z * f.len; D[e + 3] = sg * -1;
+        S[e] = s.x * sg * W; S[e + 1] = s.y * W; S[e + 2] = s.z * W; S[e + 3] = shut;
+        D[e] = d.x * sg * f.len; D[e + 1] = d.y * f.len; D[e + 2] = d.z * f.len; D[e + 3] = -sg;
         if (i === 6) TIPS[side].copy(o).addScaledVector(d, f.len).addScaledVector(n, bend * f.len).multiply(a.set(sg, 1, 1));
       });
-      const m = (v) => V(v.x * sg, v.y, v.z), k = [.012, .013, .018];
-      rod(m(p[0]), m(p[1]), .052, .045, k); rod(m(p[1]), m(p[2]), .045, .032, k); rod(m(p[2]), m(p[3]), .032, .015, k);
+      const m = (v) => V(v.x * sg, v.y, v.z), k = [.010, .010, .012], thin = 1 - .9 * lay;
+      rod(m(p[0]), m(p[1]), .060 * thin, .048 * thin, k); rod(m(p[1]), m(p[2]), .048 * thin, .034 * thin, k); rod(m(p[2]), m(p[3]), .034 * thin, .014 * thin, k);
     }
 
-    const LEG = [.045, .046, .052], THIGH = [.013, .014, .018];
+    const LEG = [.020, .020, .023], CLAW = [.010, .010, .012], SHANK = .46, TARSUS = .60;
     function leg(side, P) {
-      const sg = side ? -1 : 1, hip = V(.14 * sg, -.21, -.12);
-      const tuck = V(.10 * sg, -.215, -.80);
-      let foot = tuck, grip = 0;
-      if (P.feet) { foot = tuck.clone().lerp(P.feet[side], P.feet[2]); grip = P.feet[3]; }
-      const A = .34, B = .44, v = foot.clone().sub(hip), L = clamp(v.length(), .15, A + B - .01); v.normalize();
+      const sg = side ? -1 : 1, hip = V(.17 * sg, -.26, -.20), tuck = V(.09 * sg, -.10, -.84);
+      let foot = tuck, grip = 0, w = 0;
+      if (P.feet) { w = P.feet[2]; foot = tuck.clone().lerp(P.feet[side], w); grip = P.feet[3]; }
+      const A = SHANK, B = TARSUS, v = foot.clone().sub(hip), L = clamp(v.length(), .2, A + B - .01); v.normalize();
       foot = hip.clone().addScaledVector(v, L);
       const c = (A * A + L * L - B * B) / (2 * A * L), sn = Math.sqrt(Math.max(0, 1 - c * c));
-      const pole = V(0, .9, .2).lerp(V(0, 0, -1), P.feet ? P.feet[2] : 0); pole.addScaledVector(v, -pole.dot(v)).normalize();   // ankles point back, and fold away in flight
+      const pole = V(0, .9, .2).lerp(V(0, .1, -1), w); pole.addScaledVector(v, -pole.dot(v)).normalize();   // ankles point back, and fold away in flight
       if (pole.lengthSq() < .1) pole.set(0, -1, 0);
       const ankle = hip.clone().addScaledVector(v, A * c).addScaledVector(pole, A * sn);
-      rod(hip, hip.clone().lerp(ankle, .92), .12, .045, THIGH); rod(ankle, foot, .030, .026, LEG);
+      rod(hip, hip.clone().lerp(ankle, .7), .15, .060, CLAW); rod(hip.clone().lerp(ankle, .7), ankle, .046, .034, CLAW); rod(ankle, foot, .036, .029, LEG);
+      // feathers down the shank
+      const ax = ankle.clone().sub(hip).normalize(), e1 = V(1, 0, 0).addScaledVector(ax, -ax.x).normalize(), e2 = new THREE.Vector3().crossVectors(ax, e1);
+      shank.forEach((f, i) => {
+        const e = (NL + side * TROUSERS + i) * 4, r = lerp(.150, .050, f.t), len = lerp(.30, .17, f.t), W = lerp(.10, .055, f.t);
+        n.copy(e1).multiplyScalar(Math.cos(f.a)).addScaledVector(e2, Math.sin(f.a)); d.copy(ax).addScaledVector(n, -.10).normalize(); s.crossVectors(n, d);
+        o.copy(hip).addScaledVector(ax, f.t * A).addScaledVector(n, r);
+        O[e] = o.x; O[e + 1] = o.y; O[e + 2] = o.z; O[e + 3] = -.08; S[e] = s.x * W; S[e + 1] = s.y * W; S[e + 2] = s.z * W; D[e] = d.x * len; D[e + 1] = d.y * len; D[e + 2] = d.z * len; D[e + 3] = 1;
+      });
       const inv = P.rootInvQ, dn = inv ? (P.down || V(0, -1, 0)).clone().applyQuaternion(inv) : V(0, -1, 0), fw = inv ? P.toeDir.clone().applyQuaternion(inv) : V(0, 0, 1);
-      const w = P.feet ? P.feet[2] : 0;
-      const down = V(0, -.25, -.95).normalize().lerp(dn, w).normalize(), fwd = V(0, -.95, .25).normalize().lerp(fw, w).normalize(), rt = new THREE.Vector3().crossVectors(down, fwd).normalize();
+      const air = P.feet && P.feet.air ? P.feet.air[side] : 0;                                 // 1: this foot is lifted, toes hanging shut
+      const down = V(0, -.96, .28).normalize().lerp(dn, w).normalize(), fwd = V(0, -.28, -.96).normalize().lerp(fw, w).addScaledVector(dn, air * 1.1).normalize(), rt = new THREE.Vector3().crossVectors(down, fwd).normalize();
+      down.crossVectors(fwd, rt).normalize();
       for (let k = 0; k < 4; k++) {
-        const a = [-.45, 0, .45, Math.PI][k], dir = fwd.clone().multiplyScalar(Math.cos(a)).addScaledVector(rt, Math.sin(a)), l = [.15, .19, .15, .15][k] * lerp(.7, 1, w);
-        const curl = lerp(lerp(1.3, .45, w), 1.15, grip), j1 = foot.clone().addScaledVector(dir, l * .55).addScaledVector(down, -.012 + .05 * (1 - w));
-        const j2 = j1.clone().addScaledVector(dir, l * .6 * Math.cos(curl)).addScaledVector(down, l * .6 * Math.sin(curl));
-        const j3 = j2.clone().addScaledVector(dir, .05 * Math.cos(curl + .8)).addScaledVector(down, .07 * Math.sin(curl + .8));
-        rod(foot, j1, .024, .021, LEG); rod(j1, j2, .021, .017, LEG); rod(j2, j3, .015, .002, [.012, .012, .014]);
+        const sp = lerp(.16, .42, w * (1 - air)), t = [-sp, 0, sp, Math.PI][k], dir = fwd.clone().multiplyScalar(Math.cos(t)).addScaledVector(rt, Math.sin(t)), l = [.24, .31, .24, .22][k];
+        const curl = lerp(lerp(.26, .10, w), .34, grip) + air * .45;
+        let at = foot.clone(), an = -.05 - .12 * grip * (1 - air), r = .027;
+        for (let j = 0; j < 3; j++) {                                                          // three joints, each curling a little more, then the claw
+          const nx = at.clone().addScaledVector(dir, l * .36 * Math.cos(an)).addScaledVector(down, l * .36 * Math.sin(an)); rod(at, nx, r, r * .90, LEG); at = nx; an += curl; r *= .88;
+        }
+        for (let j = 0; j < 2; j++) { an += .42; const nx = at.clone().addScaledVector(dir, .052 * Math.cos(an)).addScaledVector(down, .052 * Math.sin(an)); rod(at, nx, j ? .013 : .018, j ? .002 : .013, CLAW); at = nx; }
       }
     }
 
@@ -480,29 +390,32 @@ const Bird = (() => {
     function bill(P, out) {
       const k = neckOf(P);
       const A = k[3], sn = Math.sin(A), cs = Math.cos(A), L = NECK_LONG; a.set(k[0], k[1], k[2]);
-      out.set(0, .198 + (P.jaw || 0) * -.05 - NECK_HIGH, 1.745 + P.reach - NECK_FROM - L).applyAxisAngle(a, A);
+      out.set(0, MADE.bill[1] - .01 + (P.jaw || 0) * -.05 - NECK_HIGH, MADE.bill[2] - .05 + P.reach - NECK_FROM - L).applyAxisAngle(a, A);
       if (A < 1e-3) out.z += L; else out.add(n.set(k[1] * (1 - cs) + k[0] * k[2] * (A - sn), -k[0] * (1 - cs) + k[1] * k[2] * (A - sn), sn + k[2] * k[2] * (A - sn)).multiplyScalar(L / A));
       out.y += NECK_HIGH; out.z += NECK_FROM; return out.applyMatrix4(root.matrix);
     }
     function setRoot(pos, quat, scale = 1) { root.matrix.compose(pos, quat, a.set(scale, scale, scale)); root.matrixWorldNeedsUpdate = true; }
 
     function pose(P) {
-      const k = neckOf(P); NECK.uNeckA.value.set(...k); NECK.uReach.value = P.reach; NECK.uJaw.value = P.jaw; NECK.uPuff.value = P.puff; NECK.uBlink.value = P.blink || 0; NECK.uFold.value = sstep(.5, 1, P.fold);
+      const k = neckOf(P); loose = Math.min(1, P.puff * 5) + Math.max(0, P.puff - .2) * .45;
+      own.uNeckA.value.set(...k); own.uReach.value = P.reach; own.uJaw.value = P.jaw; own.uLoose.value = loose; own.uBlink.value = P.blink || 0; own.uTail.value = P.tailPitch;
       limb = 0; wing(0, P, 0); wing(1, P, WING.length); leg(0, P); leg(1, P);
       TAIL.forEach((f, i) => {
-        const e = (WING.length * 2 + i) * 4, an = f.k * lerp(.05, .62, P.tailSpread) + P.tailYaw, tp = P.tailPitch;
+        const e = (NT + i) * 4, an = f.k * lerp(.030, .66, P.tailSpread) + P.tailYaw, tp = P.tailPitch;
         d.set(-Math.sin(an), 0, -Math.cos(an)).applyAxisAngle(X, tp); n.set(0, 1, 0).applyAxisAngle(X, tp);
-        s.crossVectors(n, d).multiplyScalar(-1); const roll = -f.k * .22;
+        s.crossVectors(d, n); const roll = f.k * lerp(.34, .10, P.tailSpread);                    // shut, the outer feathers hang like a roof
         s.multiplyScalar(Math.cos(roll)).addScaledVector(n, Math.sin(roll));
-        o.set(-f.k * .075, .05, -1.0).addScaledVector(n, f.up);
+        o.set(-f.k * .070, .055 - TAIL_ROOT[1], -.98 - TAIL_ROOT[2]).applyAxisAngle(X, tp).addScaledVector(n, f.up); o.y += TAIL_ROOT[1]; o.z += TAIL_ROOT[2];
         O[e] = o.x; O[e + 1] = o.y; O[e + 2] = o.z; O[e + 3] = P.tailBend + .012 * P.ruffle * Math.sin(P.t * 29 + i);
-        S[e] = s.x * f.w; S[e + 1] = s.y * f.w; S[e + 2] = s.z * f.w; S[e + 3] = f.k > 0 ? .3 : -.3;
-        D[e] = d.x * f.len; D[e + 1] = d.y * f.len; D[e + 2] = d.z * f.len; D[e + 3] = -1;
+        const W = f.w * (f.k < 0 ? 1 : -1);                                                      // the outer vane is the narrow one
+        S[e] = s.x * W; S[e + 1] = s.y * W; S[e + 2] = s.z * W;
+        D[e] = d.x * f.len; D[e + 1] = d.y * f.len; D[e + 2] = d.z * f.len; D[e + 3] = f.k < 0 ? -1 : 1;
       });
       for (const g of [wg.attributes.iO, wg.attributes.iS, wg.attributes.iD, lg.attributes.iA, lg.attributes.iB, lg.attributes.iC]) g.needsUpdate = true;
       root.updateMatrixWorld(true);
     }
-    return { root, pose, bill, setRoot, tips: TIPS, feathers: coatList.length + NW };
+    const dispose = () => { for (const t of textures) t.dispose(); };
+    return { root, pose, bill, setRoot, tips: TIPS, feathers: coat.length + NL, ready, dispose };
   }
   return { create, restPose, rodGeometry, ROD_VS, HARD_FS, NECK, sstep };
 })();

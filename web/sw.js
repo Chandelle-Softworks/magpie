@@ -1,4 +1,4 @@
-const CACHE_NAME = 'magpie-v0.22.0';
+const CACHE_NAME = 'magpie-v0.23.0';
 const ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const ASSETS = [
   './nest.js',
   './wings.js',
   './bird/three.min.js',
+  './bird/body.js',
   './bird/model.js',
   './bird/magpie3d.js',
   './nestbird.js',

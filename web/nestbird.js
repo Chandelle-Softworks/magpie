@@ -35,7 +35,7 @@
   // layer: where she is drawn. place(): where she belongs when nobody needs her, { id, x, y, facing, size, key },
   // or null for off the page. above(): from how high the nest is seen, so she is seen the same. onFrame(where) runs whenever she has moved.
   function create({ layer, place, still, above = () => 0, onEvent, onFrame }) {
-    const bird = global.Magpie3D && global.Magpie3D.create({ layer, size: SIZE, still, onEvent, frame: onFrame });
+    const bird = global.Magpie3D && global.Magpie3D.create({ layer, size: SIZE, still, onEvent, breathe: true, frame: onFrame });
     if (!bird) return null;
     // Her bill keeps time with the recording that plays
     const speak = (ms) => {

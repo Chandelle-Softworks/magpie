@@ -7,3 +7,5 @@
 android/build/
 android/assets/www/
 dist/
+
+__pycache__/
