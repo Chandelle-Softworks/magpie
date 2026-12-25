@@ -310,7 +310,7 @@
       if (x('wingL') > 0.4) P.flap[0] = lerp(P.flap[0], -0.62, ramp(x('wingL'), 0.4, 0.7)); if (x('wingR') > 0.4) P.flap[1] = lerp(P.flap[1], -0.62, ramp(x('wingR'), 0.4, 0.7));
       P.tailSpread = clamp(x('spread'), 0, 1); P.tailPitch = x('tailPitch') + amp * 0.07 * cos(ph - 1); P.tailYaw = x('tailYaw'); P.tailBend = x('tailBend') - amp * 0.05 * cos(ph - 1.9);
       // her head keeps its line while her body tips under it
-      P.neckPitch = clamp(x('gaze') - x('pitch'), -0.6, 1.25); P.neckYaw = x('neckYaw'); P.neckRoll = x('neckRoll'); P.reach = x('reach'); P.jaw = max(0, x('jaw')); P.puff = max(0, x('puff') + (breathe && mode === 'stand' ? 0.035 * sin(time * 4.4) : 0)); P.ruffle = max(0, x('ruffle')); P.blink = clamp(x('blink'), 0, 1); P.t = time;
+      P.neckPitch = clamp(x('gaze') - x('pitch'), -0.6, 1.25); P.neckYaw = x('neckYaw'); P.neckRoll = x('neckRoll'); P.reach = x('reach'); P.jaw = max(0, x('jaw')); P.puff = max(0, x('puff') + (breathe && !still() && mode === 'stand' ? 0.035 * sin(time * 4.4) : 0)); P.ruffle = max(0, x('ruffle')); P.blink = clamp(x('blink'), 0, 1); P.t = time;
     }
 
     /* ---------- the clock ---------- */
@@ -521,7 +521,7 @@
       last = now; const dt = clamp(ms / 1000, 0.001, 0.05);
       const go = update(dt); if (go && drawn > 3) pace(ms);
       if (mode === 'away' || raf) return;
-      if (!go && canSleep()) { if (breathe) { dirty = true; napFrom = performance.now(); nap = setTimeout(rise, 45); } else sleep(); } else raf = global.requestAnimationFrame(tick);
+      if (!go && canSleep()) { if (breathe && !still()) { dirty = true; napFrom = performance.now(); nap = setTimeout(rise, 45); } else sleep(); } else raf = global.requestAnimationFrame(tick);
     }
     function holdStill() {
       const g = job ? point(job.target) : null; if (job && !g) finish(false);
