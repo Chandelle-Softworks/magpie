@@ -18,6 +18,7 @@ test('sitting, she takes up no more of the screen than she needs', () => {
   const feet = { x: 80, y: 96 }, sits = seat('right', false, feet), flies = wings(false, false);
   assert.ok(sits.w * sits.h < flies.w * flies.h);
   assert.ok(seat('left', false, feet).w > sits.w, 'her tail is on that side');
+  assert.ok(seat('left', false, feet, true).w > seat('left', false, feet).w, 'and further out when she stretches');
   assert.ok(seat('right', true, feet).w > sits.w && seat('right', true, feet).h > sits.h, 'more room for what she carries');
 });
 

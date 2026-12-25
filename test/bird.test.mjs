@@ -46,5 +46,5 @@ test('without 3D graphics she says so instead of failing', () => {
 });
 
 test('she works offline: her files are in the web app\'s cache list', () => {
-  for (const f of ['three.min', 'model', 'magpie3d']) assert.ok(read('sw.js').includes(`'./bird/${f}.js'`), f);
+  for (const f of ['three.min', 'body', 'model', 'magpie3d']) assert.ok(read('sw.js').includes(`'./bird/${f}.js'`), f);
 });

@@ -24,9 +24,9 @@
   /* ---------- sums, tested without a screen ---------- */
 
   // How large the window has to be. Sitting, no more than she takes up, because touches there are hers and
-  // not the app's; `feet` is where they are in the window.
-  function seat(facing, carrying, feet) {
-    const back = 58, front = carrying ? 74 : 46, down = carrying ? 44 : 30;
+  // not the app's; `feet` is where they are in the window. Stretching, preening and the like take more (`busy`).
+  function seat(facing, carrying, feet, busy = false) {
+    const back = busy ? 90 : 66, front = carrying ? 74 : 46, down = carrying ? 44 : 36;
     return { w: feet.x + (facing === 'right' ? front : back), h: feet.y + down };
   }
   function wings(carrying, large) {
@@ -112,7 +112,7 @@
   let calm = false;                 // less motion: she is simply there
   let large = false;                // she is after something, or has it and it is still as large as on the screen
   let spot = SPOT.x;
-  let stood = { x: 0, y: 0 }, laden = false; // when the size of the window was last settled
+  let stood = { x: 0, y: 0 }, laden = false, sprawled = false; // when the size of the window was last settled
   let busy = false;                 // on an errand
   let loot = null;                  // { node, img, small }
 
@@ -129,7 +129,7 @@
       // With less motion she is somewhere else without having flown there
       const moved = !sent || (!flying && Math.hypot(at.feet.x - stood.x, at.feet.y - stood.y) > (finger ? 2 : STEP));
       if (moved) view = follow(middle, { x: 0, y: 0 }, spot = across(Boolean(loot), large));
-      if (moved || flying || laden !== Boolean(loot)) { stood = at.feet; tellSize(at); }
+      if (moved || flying || laden !== Boolean(loot) || sprawled !== sprawls(at)) { stood = at.feet; tellSize(at); }
       flying = false;
     }
     // Whole pixels, or the window and the page would round apart
@@ -138,9 +138,10 @@
     const where = `${x},${y}`;
     if (where !== sent) { sent = where; android.moved(x, y); }
   }
+  const sprawls = (at) => Boolean(at.act) && at.act !== 'tail' && at.act !== 'shift';
   function tellSize(at) {
-    laden = Boolean(loot);
-    const s = at ? seat(at.facing, Boolean(loot), { x: at.feet.x - view.x, y: at.feet.y - view.y }) : wings(Boolean(loot), large);
+    laden = Boolean(loot); sprawled = Boolean(at) && sprawls(at);
+    const s = at ? seat(at.facing, Boolean(loot), { x: at.feet.x - view.x, y: at.feet.y - view.y }, sprawled) : wings(Boolean(loot), large);
     android.size(s.w, s.h);
   }
 

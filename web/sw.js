@@ -13,6 +13,7 @@ const ASSETS = [
   './nest.js',
   './wings.js',
   './bird/three.min.js',
+  './bird/body.js',
   './bird/model.js',
   './bird/magpie3d.js',
   './nestbird.js',
