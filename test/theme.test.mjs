@@ -29,6 +29,7 @@ test('dark keeps today\'s midnight and light follows the system in cream paper',
   assert.ok(light, 'light theme block');
   assert.match(light[1], /--bg-midnight:\s*#F0E9D8/);
   assert.match(light[1], /--cream:\s*#1D2A4A/);
+  assert.match(light[1], /\.viewfinder-wrap, \.refine-wrap, \.bird-overlay {[^}]*--cream: #F5EFE2/, 'writing on the dark camera stays light');
 });
 
 test('the offline cache carries the font and matches the app version', () => {
@@ -36,6 +37,8 @@ test('the offline cache carries the font and matches the app version', () => {
   assert.ok(sw.includes("'./fonts/dm-sans.woff2'"));
   const version = text('index.html').match(/· v(\d+\.\d+\.\d+) ·/)[1];
   assert.ok(sw.includes(`magpie-v${version}`), 'cache name matches index version');
+  // The app updates itself by this name: an old one here would offer the same update for ever
+  assert.ok(text('AndroidManifest.xml', new URL('android/', root)).includes(`android:versionName="${version}"`), 'Android version matches');
 });
 
 test('the browser chrome and the Android host follow the system too', () => {
@@ -46,4 +49,8 @@ test('the browser chrome and the Android host follow the system too', () => {
   assert.match(night, /midnight_nest/);
   const day = text('res/values/styles.xml', new URL('android/', root));
   assert.match(day, /cream_paper/);
+  // Android tells the page "light" only when the theme itself is a light one
+  assert.match(day, /parent="@android:style\/Theme\.Material\.Light\./);
+  assert.match(day, /windowLightStatusBar">true/);
+  assert.match(day, /windowLightNavigationBar">true/);
 });

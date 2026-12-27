@@ -857,6 +857,11 @@ body.reduce-motion *::after {
     --muted: #5F6E8F;
     --border: rgba(29, 42, 74, 0.16);
   }
+  /* The camera, the photo being cut out and the swoop stay dark, so what is written on them stays light */
+  .viewfinder-wrap, .refine-wrap, .bird-overlay {
+    --cream: #F5EFE2; --muted: #8D9BB5; --border: rgba(245, 239, 226, 0.13); --gold-text: #F4C430;
+    color: var(--cream);
+  }
   .app-shell { background: radial-gradient(circle at 50% 44%, #FFFDF4 0%, #F0E9D8 56%, #E4D9BE 100%); }
   .top-bar { background: linear-gradient(180deg, rgba(240, 233, 216, 0.92) 0%, rgba(240, 233, 216, 0) 100%); }
   .nest-pill { background: rgba(251, 247, 236, 0.9); }
