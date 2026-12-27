@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace Magpie
 {
@@ -19,19 +20,34 @@ namespace Magpie
         {
             Text = "Magpie";
             Icon = Icons.Large;
-            bool light = Win.LightTheme();
-            BackColor = light ? Sprite.Paper : Sprite.Ink;
-            page.DefaultBackgroundColor = BackColor;
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
             float dp = Win.Scale(Screen.PrimaryScreen.Bounds.Location);
             MinimumSize = new Size((int)(340 * dp), (int)(480 * dp));
             Bounds = LastPlace() ?? Corner(dp);
             Controls.Add(page);
-            Win.DarkTitle(Handle, !light);
+            Dress();
+            SystemEvents.UserPreferenceChanged += Changed;
             page.Says += Said;
             page.Lost += () => page.Reload();
             OpenIn(page);
+        }
+
+        /// <summary>The window in the colours Windows has now. The page follows by itself.</summary>
+        void Dress()
+        {
+            bool light = Win.LightTheme();
+            BackColor = light ? Sprite.Paper : Sprite.Ink;
+            page.DefaultBackgroundColor = BackColor;
+            Win.DarkTitle(Handle, !light);
+        }
+
+        void Changed(object sender, UserPreferenceChangedEventArgs e) { if (e.Category == UserPreferenceCategory.General && !IsDisposed) Dress(); }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) SystemEvents.UserPreferenceChanged -= Changed;
+            base.Dispose(disposing);
         }
 
         static async void OpenIn(Page page)
