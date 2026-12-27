@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -78,7 +79,8 @@ public class MainActivity extends Activity {
         oneDrive = new OneDrive(new File(getNoBackupFilesDir(), "onedrive.json"));
         Updates.schedule(this);
         webView = new WebView(this);
-        webView.setBackgroundColor(0xFF0D1526);
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        webView.setBackgroundColor(night ? 0xFF0D1526 : 0xFFF0E9D8);
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();

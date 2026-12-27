@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="midnight_nest">#0D1526</color>
+    <color name="cream_paper">#F0E9D8</color>
     <color name="swoop_blue">#001640</color>
     <color name="glint_gold">#F4C430</color>
 </resources>

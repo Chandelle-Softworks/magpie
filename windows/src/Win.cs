@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace Magpie
 {
@@ -46,7 +47,21 @@ namespace Magpie
         /// <summary>Keeps a window out of pictures of the screen, or lets it back in. False where Windows can't.</summary>
         public static bool Unseen(IntPtr h, bool on) { return SetWindowDisplayAffinity(h, on ? 0x11u : 0u); }
 
-        public static void DarkTitle(IntPtr h) { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); }
+        public static void DarkTitle(IntPtr h, bool dark) { int on = dark ? 1 : 0; DwmSetWindowAttribute(h, 20, ref on, 4); }
+
+        /// <summary>True when Windows itself is set to its light theme for apps.</summary>
+        public static bool LightTheme()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    object v = key == null ? null : key.GetValue("AppsUseLightTheme");
+                    return v is int && (int)v == 1;
+                }
+            }
+            catch { return false; }
+        }
 
         /// <summary>Pixels to a dp on the screen that point is on.</summary>
         public static float Scale(Point p)

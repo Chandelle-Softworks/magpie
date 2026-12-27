@@ -1565,7 +1565,7 @@
 
       if (fontName) {
         ctx.fillStyle = '#1E293B';
-        ctx.font = 'italic 600 18px Georgia, serif';
+        ctx.font = 'italic 600 18px "DM Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(fontName, cw / 2, ch - 20);
       }
