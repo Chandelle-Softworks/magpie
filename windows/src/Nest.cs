@@ -19,14 +19,16 @@ namespace Magpie
         {
             Text = "Magpie";
             Icon = Icons.Large;
-            BackColor = Sprite.Ink;
+            bool light = Win.LightTheme();
+            BackColor = light ? Sprite.Paper : Sprite.Ink;
+            page.DefaultBackgroundColor = BackColor;
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
             float dp = Win.Scale(Screen.PrimaryScreen.Bounds.Location);
             MinimumSize = new Size((int)(340 * dp), (int)(480 * dp));
             Bounds = LastPlace() ?? Corner(dp);
             Controls.Add(page);
-            Win.DarkTitle(Handle);
+            Win.DarkTitle(Handle, !light);
             page.Says += Said;
             page.Lost += () => page.Reload();
             OpenIn(page);

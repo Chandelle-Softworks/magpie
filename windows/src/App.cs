@@ -109,6 +109,7 @@ namespace Magpie
         {
             await EnsureCoreWebView2Async(await World());
             CoreWebView2 core = CoreWebView2;
+            core.Profile.PreferredColorScheme = Win.LightTheme() ? CoreWebView2PreferredColorScheme.Light : CoreWebView2PreferredColorScheme.Dark;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;

@@ -729,7 +729,7 @@
     ctx.font = '700 12.5px ' + font('--font-mono');
     ctx.fillText(find.hex || '#F4C430', 8, 109, w - 16);
     ctx.fillStyle = '#475569';
-    ctx.font = '11.5px ' + font('--font-serif');
+    ctx.font = '11.5px ' + font('--font-display');
     let name = find.colorName || 'Shiny Swatch';
     while (name.length > 2 && ctx.measureText(name).width > w - 16) name = name.replace(/…$/, '').slice(0, -1) + '…';
     ctx.fillText(name, 8, 127);
@@ -2416,7 +2416,7 @@
       const c = document.createElement('canvas'); c.width = 360; c.height = 440; const ctx = c.getContext('2d');
       ctx.fillStyle = '#F6F1E5'; ctx.fillRect(0, 0, 360, 440); ctx.fillStyle = find.hex || '#F4C430'; ctx.fillRect(24, 24, 312, 300);
       ctx.fillStyle = '#1A2233'; ctx.font = '700 28px monospace'; ctx.fillText(find.hex || '#F4C430', 26, 372);
-      ctx.font = 'italic 22px Georgia, serif'; ctx.fillText(find.colorName || 'Shiny Swatch', 26, 408);
+      ctx.font = 'italic 700 22px "DM Sans", sans-serif'; ctx.fillText(find.colorName || 'Shiny Swatch', 26, 408);
       dataUrl = c.toDataURL('image/png');
     }
     const filename = `magpie-${find.id}.png`;
