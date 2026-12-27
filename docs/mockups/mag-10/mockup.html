@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MAG-10 Mockup — Magpie: DM Sans + a light theme</title>
+<style>
+@font-face { font-family: "DM Sans"; src: url("dm-sans.woff2") format("woff2"); font-weight: 100 1000; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "DM Sans", "Segoe UI", sans-serif; background: #22242a; color: #f1f1f3; }
+.page { max-width: 1060px; margin: 0 auto; padding: 28px 20px 48px; }
+h1.page-title { font-size: 24px; font-weight: 700; margin: 0 0 6px; }
+.page-sub { color: #b3b3ba; font-size: 14px; line-height: 1.55; max-width: 760px; margin: 0 0 8px; }
+.page-sub b { color: #f1f1f3; }
+.frames { display: flex; gap: 28px; flex-wrap: wrap; margin-top: 22px; }
+.frame-wrap { flex: 1 1 340px; max-width: 480px; }
+.frame-label { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #b3b3ba; margin: 0 0 10px; }
+.frame-label .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; margin-left: 8px; vertical-align: 2px; }
+.tag-today { background: #33333a; color: #f1f1f3; }
+.tag-new { background: #F4C430; color: #14141a; }
+.phone { border-radius: 28px; border: 1px solid #4a4a54; overflow: hidden; height: 800px; display: flex; flex-direction: column; }
+/* ---- Magpie tokens: dark is today's shipped look ---- */
+.dark { --bg-midnight:#0D1526; --bg-deep:#070C17; --surface:#15223B; --surface-2:#1C2D4D; --ink:#F5EFE2; --gold:#F4C430; --gold-ink:#FFE68A; --brass-text:#F4C430; --teal:#288E87; --muted:#8D9BB5; --danger:#FF8A8A; --border:rgba(245,239,226,.13); --scrim:rgba(7,12,23,.9); --stage:radial-gradient(circle at 50% 44%, #1A2B4B 0%, #0D1526 56%, #070C17 100%); --chip:rgba(28,45,77,.72); --field:rgba(7,12,23,.82); background: var(--bg-midnight); color: var(--ink); }
+/* ---- Proposed light: Magpie's own daylight version of the same hues ---- */
+.light { --bg-midnight:#F0E9D8; --bg-deep:#E4D9BE; --surface:#FBF7EC; --surface-2:#FFFFFF; --ink:#1D2A4A; --gold:#F4C430; --gold-ink:#8A5F0E; --brass-text:#8A5F0E; --teal:#1E7A72; --muted:#5F6E8F; --danger:#C23B3B; --border:rgba(29,42,74,.16); --scrim:rgba(240,233,216,.92); --stage:radial-gradient(circle at 50% 44%, #FFFDF4 0%, #F0E9D8 56%, #E4D9BE 100%); --chip:#FFFFFF; --field:#FFFFFF; background: var(--bg-midnight); color: var(--ink); }
+.top-bar { display:flex; align-items:center; justify-content:space-between; padding:14px 14px 8px; }
+.nest-pill { display:inline-flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border); color:var(--ink); padding:6px 13px 6px 8px; border-radius:999px; font-size:17px; font-weight:700; font-family:inherit; }
+.count-badge { background:rgba(244,196,48,.25); color:var(--brass-text); font-size:12px; font-weight:700; padding:2px 7px; border-radius:999px; }
+.top-actions { display:flex; gap:8px; }
+.icon-btn { width:40px; height:40px; border-radius:50%; border:1px solid var(--border); background:var(--surface); color:var(--ink); display:inline-flex; align-items:center; justify-content:center; }
+.rainbow-ring { width:22px; height:22px; border-radius:50%; background:conic-gradient(#F4C430,#E86F5C,#C8378A,#7345A8,#2962B8,#288E87,#2E8B57,#F4C430); position:relative; display:block; }
+.rainbow-ring::after { content:''; position:absolute; inset:5px; border-radius:50%; background:var(--surface); }
+.stage { flex:1; background:var(--stage); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:18px; gap:8px; position:relative; }
+.nest-arc { width:250px; height:64px; border:3px solid var(--brass-text); border-top:none; border-radius:0 0 130px 130px; opacity:.55; margin-bottom:2px; }
+.empty-quote { font-size:26px; font-weight:700; margin:4px 0 0; }
+.empty-sub { max-width:250px; margin:0; color:var(--muted); font-size:14px; line-height:1.45; }
+.btn-gold { background:linear-gradient(145deg,#FFE48A 0%,#F4C430 60%,#D9A31E 100%); color:#0D1526; border:none; border-radius:999px; padding:12px 22px; font-weight:800; font-size:15px; font-family:inherit; width:100%; max-width:264px; }
+.btn-ghost { background:var(--chip); color:var(--ink); border:1px solid var(--border); border-radius:999px; padding:10px 16px; font-weight:600; font-size:14px; font-family:inherit; width:100%; max-width:264px; }
+.bottom-dock { display:flex; align-items:center; justify-content:space-around; padding:12px 20px 16px; background:var(--scrim); }
+.dock-btn { display:flex; flex-direction:column; align-items:center; gap:4px; font-size:12px; font-weight:600; color:var(--ink); min-width:68px; }
+.shutter { width:64px; height:64px; border-radius:50%; border:2.5px solid var(--gold); display:flex; align-items:center; justify-content:center; }
+.shutter-core { width:50px; height:50px; border-radius:50%; background:linear-gradient(145deg,#FFE48A 0%,#F4C430 60%,#D9A31E 100%); display:flex; align-items:center; justify-content:center; color:#0D1526; font-size:20px; }
+.sheet { background:var(--surface); border-top:1px solid var(--border); padding:16px 18px 20px; display:flex; flex-direction:column; gap:12px; }
+.sheet h2 { font-size:20px; font-weight:700; margin:0; }
+.muted-small { font-size:12px; color:var(--muted); }
+.cloud-card { padding:13px; border-radius:16px; background:var(--field); border:1px solid var(--border); display:flex; flex-direction:column; gap:8px; }
+.cloud-head { display:flex; justify-content:space-between; align-items:baseline; font-weight:700; font-size:15px; }
+.toggle-row { display:flex; justify-content:space-between; align-items:center; font-size:14px; }
+.toggle { width:44px; height:26px; border-radius:999px; background:var(--teal); position:relative; flex-shrink:0; }
+.toggle::after { content:''; position:absolute; top:3px; right:3px; width:20px; height:20px; border-radius:50%; background:#fff; }
+.paint-chip { width:130px; background:#F6F1E5; border-radius:8px; padding:8px 8px 10px; color:#1A2233; border:1px solid var(--border); }
+.paint-swatch { height:60px; border-radius:5px; background:linear-gradient(135deg,#fff4c2,#F4C430,#8c5e14); margin-bottom:7px; }
+.paint-hex { font-family:ui-monospace,Consolas,monospace; font-size:12px; font-weight:700; }
+.paint-name { font-size:12px; color:#475569; }
+.swatches { margin-top:34px; }
+.swatches h2 { font-size:18px; margin:0 0 10px; }
+table { border-collapse:collapse; width:100%; font-size:13px; }
+th, td { text-align:left; padding:7px 10px; border-bottom:1px solid #3b3b43; }
+th { color:#b3b3ba; font-weight:600; }
+.sw { display:inline-block; width:16px; height:16px; border-radius:4px; border:1px solid rgba(255,255,255,.25); vertical-align:-3px; margin-right:8px; }
+code { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+.notes { margin-top:30px; background:#2a2a31; border-radius:12px; padding:16px 18px; font-size:14px; line-height:1.6; }
+.notes h2 { font-size:16px; margin:0 0 8px; }
+.notes li { margin-bottom:5px; }
+</style>
+</head>
+<body>
+<div class="page">
+<h1 class="page-title">Magpie — house font and a light theme (MAG-10 · 2)</h1>
+<p class="page-sub">Mockup first, per the house rule for anything that isn't an internal tool. Both frames are Magpie's real home screen and settings sheet, rebuilt with the proposed changes and nothing else moved: <b>the full-screen nest stays</b> (ribbon exemption stands), the layout is identical, and dark keeps today's exact colors.</p>
+<p class="page-sub"><b>Font:</b> headings stop using Georgia and everything is set in <b>DM Sans</b>, shipped as a font file in the app (the same dm-sans.woff2 the house-style kit already uses, SIL Open Font License). <b>Light theme:</b> Magpie's own daylight version of its midnight-and-gold palette — warm cream paper, midnight indigo ink, same gold. It follows the system setting; there's no in-app switch to manage.</p>
+<div class="frames">
+<div class="frame-wrap">
+<p class="frame-label">Dark — as it ships today <span class="tag tag-today">Today</span></p>
+<div class="phone dark">
+  <div class="top-bar">
+    <span class="nest-pill"><img src="icon.svg" width="22" height="22" alt="" />Magpie<span class="count-badge">12</span></span>
+    <span class="top-actions">
+      <span class="icon-btn"><span class="rainbow-ring"></span></span>
+      <span class="icon-btn">▦</span><span class="icon-btn">⇄</span><span class="icon-btn">⚙</span>
+    </span>
+  </div>
+  <div class="stage">
+    <div class="nest-arc"></div>
+    <img src="magpie-key.svg" width="120" alt="Magpie holding a brass key" />
+    <p class="empty-quote">Nothing shiny. Tragic.</p>
+    <p class="empty-sub">Point at something shiny, drop a photo, or raid the Magpie Trinket Hoard.</p>
+    <button class="btn-gold" type="button">Steal something shiny</button>
+    <button class="btn-ghost" type="button">Raid the Trinket Hoard</button>
+  </div>
+  <div class="bottom-dock">
+    <span class="dock-btn">▧<span>Gallery</span></span>
+    <span class="shutter"><span class="shutter-core">✦</span></span>
+    <span class="dock-btn">✦<span>Trinket Hoard</span></span>
+  </div>
+  <div class="sheet">
+    <h2>Magpie</h2>
+    <div class="cloud-card"><div class="cloud-head"><span>Cloud Backup</span><span class="muted-small">Your drive, your nest</span></div>
+    <span class="muted-small">Pick where to keep a live backup of your nest.</span></div>
+    <div class="toggle-row"><span>Magpie sounds (calls, wings and twigs)</span><span class="toggle"></span></div>
+  </div>
+</div>
+</div>
+<div class="frame-wrap">
+<p class="frame-label">Light — proposed <span class="tag tag-new">New</span></p>
+<div class="phone light">
+  <div class="top-bar">
+    <span class="nest-pill"><img src="icon.svg" width="22" height="22" alt="" />Magpie<span class="count-badge">12</span></span>
+    <span class="top-actions">
+      <span class="icon-btn"><span class="rainbow-ring"></span></span>
+      <span class="icon-btn">▦</span><span class="icon-btn">⇄</span><span class="icon-btn">⚙</span>
+    </span>
+  </div>
+  <div class="stage">
+    <div class="nest-arc"></div>
+    <img src="magpie-key.svg" width="120" alt="Magpie holding a brass key" />
+    <p class="empty-quote">Nothing shiny. Tragic.</p>
+    <p class="empty-sub">Point at something shiny, drop a photo, or raid the Magpie Trinket Hoard.</p>
+    <button class="btn-gold" type="button">Steal something shiny</button>
+    <button class="btn-ghost" type="button">Raid the Trinket Hoard</button>
+  </div>
+  <div class="bottom-dock">
+    <span class="dock-btn">▧<span>Gallery</span></span>
+    <span class="shutter"><span class="shutter-core">✦</span></span>
+    <span class="dock-btn">✦<span>Trinket Hoard</span></span>
+  </div>
+  <div class="sheet">
+    <h2>Magpie</h2>
+    <div class="cloud-card"><div class="cloud-head"><span>Cloud Backup</span><span class="muted-small">Your drive, your nest</span></div>
+    <span class="muted-small">Pick where to keep a live backup of your nest.</span></div>
+    <div class="toggle-row"><span>Magpie sounds (calls, wings and twigs)</span><span class="toggle"></span></div>
+  </div>
+</div>
+</div>
+</div>
+</div>
+<div class="swatches">
+<h2>The palettes, side by side</h2>
+<table>
+<tr><th>Role</th><th>Dark (today, unchanged)</th><th>Light (proposed)</th></tr>
+<tr><td>Page background</td><td><span class="sw" style="background:#0D1526"></span><code>#0D1526</code> midnight</td><td><span class="sw" style="background:#F0E9D8"></span><code>#F0E9D8</code> warm paper</td></tr>
+<tr><td>Deep background</td><td><span class="sw" style="background:#070C17"></span><code>#070C17</code></td><td><span class="sw" style="background:#E4D9BE"></span><code>#E4D9BE</code></td></tr>
+<tr><td>Card / sheet</td><td><span class="sw" style="background:#15223B"></span><code>#15223B</code> indigo</td><td><span class="sw" style="background:#FBF7EC"></span><code>#FBF7EC</code> cream card</td></tr>
+<tr><td>Raised surface</td><td><span class="sw" style="background:#1C2D4D"></span><code>#1C2D4D</code></td><td><span class="sw" style="background:#FFFFFF"></span><code>#FFFFFF</code></td></tr>
+<tr><td>Text</td><td><span class="sw" style="background:#F5EFE2"></span><code>#F5EFE2</code> cream</td><td><span class="sw" style="background:#1D2A4A"></span><code>#1D2A4A</code> midnight ink</td></tr>
+<tr><td>Muted text</td><td><span class="sw" style="background:#8D9BB5"></span><code>#8D9BB5</code></td><td><span class="sw" style="background:#5F6E8F"></span><code>#5F6E8F</code></td></tr>
+<tr><td>Gold (fills, buttons)</td><td><span class="sw" style="background:#F4C430"></span><code>#F4C430</code></td><td><span class="sw" style="background:#F4C430"></span><code>#F4C430</code> — same gold</td></tr>
+<tr><td>Gold as text</td><td><span class="sw" style="background:#F4C430"></span><code>#F4C430</code></td><td><span class="sw" style="background:#8A5F0E"></span><code>#8A5F0E</code> dark brass, readable on cream</td></tr>
+<tr><td>Teal</td><td><span class="sw" style="background:#288E87"></span><code>#288E87</code></td><td><span class="sw" style="background:#1E7A72"></span><code>#1E7A72</code></td></tr>
+<tr><td>Border</td><td><code>cream at 13%</code></td><td><code>midnight at 16%</code></td></tr>
+</table>
+</div>
+<div class="notes">
+<h2>What changes, and what doesn't</h2>
+<ul>
+<li><b>Font:</b> Georgia is out everywhere it appears — headings, the toast, the glint status line, paint-chip names, and the text drawn onto saved paint-chip pictures. DM Sans takes its place, and body text uses it too, so the app is one family. The font file ships inside the app (web, Android and Windows all serve the same files), so it works offline.</li>
+<li><b>Light theme:</b> the app follows the system. A phone or PC in light mode gets the daylight palette; dark mode keeps today's look, pixel for pixel. No new setting, no toggle to babysit.</li>
+<li><b>The nest itself:</b> the 3D nest draws over the page background, so it sits on warm paper in light mode instead of midnight. The woven twigs and finds don't change.</li>
+<li><b>Untouched:</b> layout, the full-screen nest, every button and flow. Paint-chip cards stay cream in both themes — they're paper stickers, and they already read that way.</li>
+<li><b>Checked before it ships:</b> light and dark, on the web, Windows and Android, per the task's done-when.</li>
+</ul>
+<p style="margin:10px 0 0">If the daylight palette feels right, say so on MAG-10 · 2 and I'll build it. If the cream paper should lean cooler, warmer or whiter, that's a one-line change now and a nuisance later — this is the moment.</p>
+</div>
+</div>
+</body>
+</html>
