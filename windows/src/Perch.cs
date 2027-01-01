@@ -56,6 +56,9 @@ namespace Magpie
         // The same as in PerchService.java, in ms
         const int ShowOff = 3500, Glance = 700, MovingLook = 900, Lost = 25000, Aim = 4000, Choose = 8000, BubbleFor = 5000, Astray = 12000, AnotherDive = 4000;
         const float Changed = 5f, Moving = 1.5f;
+        // One photo is a small part of a desktop, so it also counts when this many places in the grid change this much. Something small may be playing, so then she rests longer.
+        const int SomePlaces = 8, PartRest = 3000;
+        const float PlaceChanged = 24f;
         const int ThumbW = 48, ThumbH = 30;
         const int View = 320;       // dp, as in perch-bird.js
         const float Loot = 54;      // dp, as in perch-bird.js
@@ -571,6 +574,7 @@ namespace Magpie
             eyes.Frame = bytes;
             eyes.FrameW = all.Width;
             eyes.FrameH = all.Height;
+            eyes.Dp = dp;
             lookedThumb = lastThumb;
             return true;
         }
@@ -692,9 +696,10 @@ namespace Magpie
                 if (now == null || done) return;
                 bool moving = Pixels.Difference(now, lastThumb) > Moving;
                 lastThumb = now;
-                if (Pixels.Difference(now, lookedThumb) < Changed) return;
+                bool much = Pixels.Difference(now, lookedThumb) >= Changed;
+                if (!much && Pixels.Places(now, lookedThumb, PlaceChanged) < SomePlaces) return;
                 // A slow PC gets longer rests
-                bool rested = Now - lookEnded > Math.Max(moving ? MovingLook : 0, 2 * lookTook);
+                bool rested = Now - lookEnded > Math.Max(!much ? PartRest : moving ? MovingLook : 0, 2 * lookTook);
                 if (rested && !looking && !flying && !carrying && !dragging && !leaving && !nestOpen) Look(false);
             }
             finally { glancing = false; }
@@ -839,10 +844,11 @@ namespace Magpie
         readonly Func<bool> busy;
         internal byte[] Frame = new byte[4];
         internal int FrameW = 1, FrameH = 1;
+        internal float Dp = 1;
         internal string Box = "null";
         internal Eyes(Func<bool> busy) { this.busy = busy; }
 
-        public string Screen() { return Json.Text(new Dictionary<string, object> { { "width", FrameW }, { "height", FrameH } }); }
+        public string Screen() { return Json.Text(new Dictionary<string, object> { { "width", FrameW }, { "height", FrameH }, { "desk", Dp } }); }
         public string Bird() { return Box; }
         /// <summary>True while her head is needed for something else than catching up on old finds.</summary>
         public bool Busy() { return busy(); }

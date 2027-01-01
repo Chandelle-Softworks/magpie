@@ -6,6 +6,11 @@
   'use strict';
 
   const SCREEN_WIDTH = 240;        // the whole screen, small: enough to see where the photos are
+  // A desktop is looked at in more detail, because a photo on it is much smaller next to the screen
+  const DESK_DETAIL = 4;           // one pixel for this many dp
+  const DESK_WIDEST = 960;
+  const DESK_PHOTO = 120;          // the shortest side of a photo, in dp: smaller things are icons
+  const DESK_PHOTOS = 12;          // and this many of them, the largest
   const GLANCE_AREA = 156 * 156;   // each photo, at the size the live camera preview uses
   const CUT_AREA = 520 * 520;      // the one she takes
   const FOOD = 1;                  // a photo this much more like food than anything else is food
@@ -47,6 +52,14 @@
     let dot = 0;
     for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
     return dot;
+  }
+
+  // Where the photos on the screen are, the largest first, as shares of it
+  function photosOn(eyes, bird) {
+    const small = eyes.whole(eyes.desk ? Math.min(DESK_WIDEST, Math.round(eyes.width / eyes.desk / DESK_DETAIL)) : SCREEN_WIDTH);
+    const ignore = bird ? [{ x: bird.x * small.width, y: bird.y * small.height, w: bird.w * small.width, h: bird.h * small.height }] : [];
+    const desk = eyes.desk ? { min: (DESK_PHOTO * eyes.desk * small.width) / eyes.width, most: DESK_PHOTOS } : null;
+    return feed.findPanels(small, ignore, desk).map((p) => ({ x: p.x / small.width, y: p.y / small.height, w: p.w / small.width, h: p.h / small.height }));
   }
 
   // Photos she has looked at lately, so scrolling slowly past one does not mean thinking about it
@@ -93,7 +106,7 @@
 
   // The best thing on the screen, or null.
   // eyes.whole(width) gives the whole screen; eyes.part(box, w, h) gives a piece of it at w by h
-  // (boxes are shares of the screen). bird = where she sits, so she does not steal herself.
+  // (boxes are shares of the screen). eyes.desk = on a desktop, its pixels to a dp. bird = where she sits, so she does not steal herself.
   // asked = you tapped her: then she takes the best there is, wanted or not, seen before or not.
   // Asked with food on the screen, she eats: { eat: box }. Hungry, that comes before anything shiny.
   // On her own she also dives at a child, like a magpie that has a nest to guard: { dive: [{ x, y }, ...], fury }.
@@ -101,13 +114,10 @@
   async function choose(eyes, { bird = null, asked = false, hungry = false, dives = false, grudge = 0, resent = () => {}, want, seen = [], now = Date.now() }) {
     // On her own she takes one thing from a photo, and does not come back to that photo or that thing
     const old = asked ? [] : seen.filter((s) => !s.until || s.until > now);
-    const small = eyes.whole(SCREEN_WIDTH);
-    const ignore = bird ? [{ x: bird.x * small.width, y: bird.y * small.height, w: bird.w * small.width, h: bird.h * small.height }] : [];
 
     // First which photos have something she would want in them at all
     let photos = [], meal = null, child = null;
-    for (const p of feed.findPanels(small, ignore)) {
-      const box = { x: p.x / small.width, y: p.y / small.height, w: p.w / small.width, h: p.h / small.height };
+    for (const box of photosOn(eyes, bird)) {
       const [w, h] = fitArea(box.w * eyes.width, box.h * eyes.height, GLANCE_AREA);
       const img = eyes.part(box, w, h);
       const look = await lookAtPhoto(eyes, box, img), wanted = want(look);
@@ -260,11 +270,9 @@
   // finger. The real thing comes out the same at several sizes; a sleeve or half a hand does not. So she
   // takes what the tries agree on, and rather something that shines.
   async function aim(eyes, at, { hungry = false, want }) {
-    const W = eyes.width, H = eyes.height, small = eyes.whole(SCREEN_WIDTH);
+    const W = eyes.width, H = eyes.height;
     const holds = (b) => at.x >= b.x && at.x <= b.x + b.w && at.y >= b.y && at.y <= b.y + b.h;
-    const photo = feed.findPanels(small, [])
-      .map((q) => ({ x: q.x / small.width, y: q.y / small.height, w: q.w / small.width, h: q.h / small.height }))
-      .find(holds) || { x: 0, y: 0, w: 1, h: 1 };
+    const photo = photosOn(eyes, null).reverse().find(holds) || { x: 0, y: 0, w: 1, h: 1 };
     const photoLook = await brain.see(eyes.part(photo, brain.SIDE, brain.SIDE));
     if (hungry && brain.tastiness(photoLook.v) > FOOD) return { eat: { x: at.x - 0.02, y: at.y - 0.01, w: 0.04, h: 0.02 } };
     const short = Math.min(photo.w * W, photo.h * H), tries = [];
@@ -389,9 +397,9 @@
   }
 
   function screenEyes() {
-    const { width, height } = JSON.parse(android.screen());
+    const { width, height, desk = 0 } = JSON.parse(android.screen());
     const part = (b, w, h) => picture(android.pixels(b.x, b.y, b.w, b.h, w, h), w, h);
-    return { width, height, part, whole: (w) => part({ x: 0, y: 0, w: 1, h: 1 }, w, Math.max(1, Math.round((w * height) / width))) };
+    return { width, height, desk, part, whole: (w) => part({ x: 0, y: 0, w: 1, h: 1 }, w, Math.max(1, Math.round((w * height) / width))) };
   }
 
   async function tasteNow() {

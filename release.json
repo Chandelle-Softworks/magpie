@@ -17,7 +17,7 @@
   },
   "windows": {
     "build": "pwsh -NoProfile -File windows/build.ps1",
-    "test": ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--enable-unsafe-swiftshader pwsh -NoProfile -File windows/test/desk.ps1", "pwsh -NoProfile -File windows/test/setup.ps1"],
+    "test": ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--enable-unsafe-swiftshader pwsh -NoProfile -File windows/test/desk.ps1", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--enable-unsafe-swiftshader pwsh -NoProfile -File windows/test/herself.ps1", "pwsh -NoProfile -File windows/test/setup.ps1"],
     "file": "dist/windows/Magpie-Setup-v{version}.exe",
     "label": "Magpie for Windows (installer)"
   }
