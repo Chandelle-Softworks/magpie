@@ -11,6 +11,12 @@
   const DESK_WIDEST = 960;
   const DESK_PHOTO = 120;          // the shortest side of a photo, in dp: smaller things are icons
   const DESK_PHOTOS = 12;          // and this many of them, the largest
+  // On a desktop she also takes whatever she feels like now and then: a word, an icon, a whole picture
+  const WHIM_MS = [20 * 1000, 70 * 1000]; // from one whim to the next when nobody asks
+  const WHIM_PIECE = { w: 360, h: 260 };   // where she pokes about, in dp
+  const WHIM_PIECES = 4, WHIM_TRIES = 20, WHIM_THINGS = 10; // in how many places, in how many at most, and how many things there she considers
+  const WHIM_FANCY = 0.6;          // how far a mood outweighs what she thinks of the thing
+  const WHIM_SIDE = 200;           // pixels, for a small thing to look decent in the nest
   const GLANCE_AREA = 156 * 156;   // each photo, at the size the live camera preview uses
   const CUT_AREA = 520 * 520;      // the one she takes
   const FOOD = 1;                  // a photo this much more like food than anything else is food
@@ -111,12 +117,13 @@
   // Asked with food on the screen, she eats: { eat: box }. Hungry, that comes before anything shiny.
   // On her own she also dives at a child, like a magpie that has a nest to guard: { dive: [{ x, y }, ...], fury }.
   // grudge = what she has against children so far; resent(more) is told what a new photo of them adds to it.
-  async function choose(eyes, { bird = null, asked = false, hungry = false, dives = false, grudge = 0, resent = () => {}, want, seen = [], now = Date.now() }) {
+  async function choose(eyes, { bird = null, asked = false, hungry = false, dives = false, grudge = 0, resent = () => {}, want, seen = [], now = Date.now(), whim = false }) {
     // On her own she takes one thing from a photo, and does not come back to that photo or that thing
     const old = asked ? [] : seen.filter((s) => !s.until || s.until > now);
 
     // First which photos have something she would want in them at all
     let photos = [], meal = null, child = null;
+    const rest = [], taken = []; // pictures she does not want as such, and where there are pictures at all
     for (const box of photosOn(eyes, bird)) {
       const [w, h] = fitArea(box.w * eyes.width, box.h * eyes.height, GLANCE_AREA);
       const img = eyes.part(box, w, h);
@@ -134,7 +141,12 @@
         }
         if (now - before.at >= DIVE_AGAIN_MS * (1 - 0.8 * fury(grudge)) && children > (child ? child.children : 0)) child = { box, children, photo: before };
       }
-      if (!asked && (wanted < WANTED || old.some((s) => s.photo && alike(s.photo, look.v) >= SAME_PHOTO))) continue;
+      if (box.w * box.h < 0.5) taken.push(box); // not the wallpaper: there are icons on it
+      const again = !asked && old.some((s) => s.photo && alike(s.photo, look.v) >= SAME_PHOTO);
+      if (!asked && (wanted < WANTED || again)) {
+        if (!again && !children && brain.childishness(look.v) <= CHILD) rest.push({ box, thing: box, within: box, look, wanted });
+        continue;
+      }
       photos.push({ box, img, look, wanted });
     }
     const anger = fury(grudge);
@@ -144,6 +156,8 @@
       return { dive, fury: anger };
     }
     if (meal && hungry) return meal;
+    const fancy = () => anything(eyes, { bird, rest, taken, old, want });
+    if (whim && !asked && eyes.desk) { const pick = await fancy(); if (pick) return pick; }
     photos.sort((a, b) => b.wanted - a.wanted);
     photos = photos.slice(0, PHOTOS_AT_ONCE);
 
@@ -198,6 +212,44 @@
         // What she cut out of a photo that is not shiny itself is a sleeve that caught the light
         if (!best || best.wanted < WANTED / 2 || (whole && photos[0].wanted >= WANTED && whole.wanted > best.wanted)) best = whole;
       }
+    }
+    return best || (eyes.desk && asked ? fancy() : null);
+  }
+
+  // Shiny or not, she is a magpie. She pokes about in a few busy places and takes what she fancies, the shinier the likelier.
+  async function anything(eyes, { bird, rest, taken, old, want }) {
+    const W = eyes.width, H = eyes.height, dp = eyes.desk, piece = { w: Math.min(1, (WHIM_PIECE.w * dp) / W), h: Math.min(1, (WHIM_PIECE.h * dp) / H) };
+    const cols = 48, rows = 30, fine = 4, { data } = eyes.part({ x: 0, y: 0, w: 1, h: 1 }, cols * fine, rows * fine), busy = [];
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const at = { x: (i + 0.5) / cols, y: (j + 0.5) / rows, w: 0, h: 0 };
+        if (taken.some((b) => overlaps(at, b))) continue;
+        let low = 255, high = 0;
+        for (let k = 0; k < fine * fine; k++) { const g = data[((j * fine + Math.floor(k / fine)) * cols * fine + i * fine + (k % fine)) * 4 + 1]; low = Math.min(low, g); high = Math.max(high, g); }
+        if (high - low > 10) busy.push(at);
+      }
+    }
+    let found = [...rest];
+    for (let k = 0; busy.length && (k < WHIM_PIECES || (!found.length && k < WHIM_TRIES)); k++) {
+      const at = busy[Math.floor(Math.random() * busy.length)];
+      const b = { x: Math.max(0, Math.min(1 - piece.w, at.x - piece.w / 2)), y: Math.max(0, Math.min(1 - piece.h, at.y - piece.h / 2)), ...piece };
+      const w = Math.round((b.w * W) / dp), h = Math.round((b.h * H) / dp), img = eyes.part(b, w, h);
+      for (const t of feed.findThings(img)) {
+        const thing = { x: b.x + (t.x / w) * b.w, y: b.y + (t.y / h) * b.h, w: (t.w / w) * b.w, h: (t.h / h) * b.h };
+        if ((bird && overlaps(thing, bird)) || taken.some((p) => overlaps(thing, p)) || found.some((f) => overlaps(thing, f.thing))) continue;
+        found.push({ box: thing, thing, within: b, mask: t.mask, mw: t.w, mh: t.h });
+      }
+    }
+    for (let i = found.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [found[i], found[j]] = [found[j], found[i]]; }
+    let best = null;
+    for (const f of found.slice(0, WHIM_THINGS)) {
+      const [w, h] = f.mask ? [f.mw, f.mh] : fitArea(f.box.w * W, f.box.h * H, GLANCE_AREA), mask = f.mask || new Uint8Array(w * h).fill(255);
+      const print = feed.fingerprint(eyes.part(f.box, w, h), mask);
+      if (old.some((s) => feed.sameThing(s.print, print))) continue;
+      const look = f.look || await brain.see(eyes.part(f.box, brain.SIDE, brain.SIDE)), wanted = want(look);
+      if (brain.childishness(look.v) > CHILD) continue; // those she dives at
+      const score = wanted + WHIM_FANCY * Math.random();
+      if (!best || score > best.score) best = { box: f.box, thing: f.thing, within: f.within, look, photo: look, print, score, wanted, whim: true, whole: false, at: { x: 0.5, y: 0.5 }, seg: { mask, w, h } };
     }
     return best;
   }
@@ -350,6 +402,11 @@
   // The chosen thing again, sharp, as a sticker ready for the nest. A sharper picture can lead the
   // cutter to something else entirely, so what counts is agreeing with what she picked.
   function cutOut(eyes, pick) {
+    if (pick.whim) { // its outline is known, and small things are made a little larger
+      const W = pick.box.w * eyes.width, H = pick.box.h * eyes.height, k = Math.min(4, Math.max(1, WHIM_SIDE / Math.max(W, H)));
+      const [w, h] = fitArea(W * k, H * k, CUT_AREA);
+      return { img: eyes.part(pick.box, w, h), mask: resized(pick.seg.mask, pick.seg.w, pick.seg.h, w, h) };
+    }
     const [w, h] = fitArea(pick.box.w * eyes.width, pick.box.h * eyes.height, CUT_AREA);
     const img = eyes.part(pick.box, w, h);
     const meant = resized(pick.seg.mask, pick.seg.w, pick.seg.h, w, h);
@@ -427,6 +484,9 @@
     return heard;
   }
 
+  const nextWhim = () => Date.now() + WHIM_MS[0] + Math.random() * (WHIM_MS[1] - WHIM_MS[0]);
+  let whimAt = nextWhim();
+
   const stillOn = (mine) => { if (mine !== turn) throw new Error('interrupted'); };
 
   // at = where you pointed, as shares of the screen, or null
@@ -438,12 +498,13 @@
     const judged = (x) => { stillOn(mine); return want(x); };
     const pick = at ? await aim(eyes, at, { hungry, want: judged })
       : await choose(eyes, {
-        bird: JSON.parse(android.bird()), asked, hungry, dives: !calm, want: judged, seen,
+        bird: JSON.parse(android.bird()), asked, hungry, dives: !calm, want: judged, seen, whim: Date.now() >= whimAt,
         grudge: await store.getSetting('childGrudge', 0) || 0,
         resent: (more) => store.updateSetting('childGrudge', (g) => (g || 0) + more).catch((err) => console.error('grudge', err))
       });
     stillOn(mine);
     if (!pick) return null;
+    if (pick.whim) whimAt = nextWhim();
     if (pick.dive) return pick;
     if (pick.eat) return { eat: pick.eat, calm };
     const { img, mask } = cutOut(eyes, pick);

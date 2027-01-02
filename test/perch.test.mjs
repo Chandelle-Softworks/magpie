@@ -93,7 +93,7 @@ test('photos are found on a feed, and text is not taken for one', () => {
 });
 
 // ---- A made-up desktop: wallpaper, and a window with a frame, text and rows of small photos ----
-function desktop({ photos = 0, side = 200, wallpaper = false } = {}) {
+function desktop({ photos = 0, side = 200, wallpaper = false, words = false } = {}) {
   const w = 1920, h = 1080, data = new Uint8ClampedArray(w * h * 4).fill(255);
   let seed = 7;
   const grain = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16) % 13 - 6;
@@ -102,6 +102,7 @@ function desktop({ photos = 0, side = 200, wallpaper = false } = {}) {
   fill(192, 92, 1416, 896, (x, y) => [120 + x % 7, 125 + y % 7, 130]);       // the frame
   fill(200, 160, 1400, 820, () => [255, 255, 255]);
   for (let line = 0; line < 8; line++) fill(230, 800 + line * 20, 900, 9, (x) => (x % 9 < 4 ? [20, 20, 20] : [255, 255, 255]));
+  if (words) for (let line = 0; line < 6; line++) fill(1200, 800 + line * 24, 380, 14, (x) => (x % 50 < 40 && x % 8 < 6 ? [20, 20, 20] : [255, 255, 255]));
   for (let i = 0; i < photos; i++) {
     const x0 = 230 + (i % 5) * (side + 30), y0 = 190 + Math.floor(i / 5) * (side + 40);
     fill(x0, y0, side, side, (x, y) => { const g = grain(), gold = Math.hypot(x - x0 - side / 2, y - y0 - side / 2) < side * 0.25; return gold ? [205 + g, 160 + g, 40 + g] : [58 + g, 66 + g, 78 + g]; });
@@ -129,9 +130,32 @@ test('on a desktop she finds small photos in a window, whatever is behind it', a
   assert.ok(Math.abs(pointed.thing.x + pointed.thing.w / 2 - third.x) < 0.01 && Math.abs(pointed.thing.w * 1920 - 100) < 20, 'the one you point at');
 });
 
-test('on a desktop a window with only text in it is no photo, and neither are icons', async () => {
-  assert.equal(await her.choose(desktop(), { asked: true, want }), null);
-  assert.equal(await her.choose(desktop({ photos: 5, side: 64 }), { asked: true, want }), null);
+test('on a desktop text and icons are no photos, but she takes some on a whim or when you ask', async () => {
+  for (const eyes of [desktop({ words: true }), desktop({ photos: 5, side: 64, words: true })]) {
+    assert.equal(feed.findPanels(eyes.whole(480), [], { min: 30, most: 12 }).length, 0);
+    assert.equal(await her.choose(eyes, { want }), null, 'not every time she looks');
+    for (const how of [{ asked: true }, { whim: true }]) {
+      const pick = await her.choose(eyes, { ...how, want });
+      assert.ok(pick && pick.whim, JSON.stringify(how));
+      assert.ok(pick.thing.w * 1920 <= 200 && pick.thing.h * 1080 <= 200, JSON.stringify(pick.thing));
+      const { img, mask } = her.cutOut(eyes, pick);
+      assert.equal(mask.length, img.width * img.height);
+      assert.ok(mask.some((m) => m >= 128));
+    }
+  }
+  const phone = eyesOn(screen([]));
+  assert.equal(await her.choose(phone, { asked: true, whim: true, want }), null, 'the phone is as it was');
+});
+
+test('words and icons are found one by one, whole', () => {
+  const w = 300, h = 120, data = new Uint8ClampedArray(w * h * 4).fill(255);
+  const fill = (x0, y0, bw, bh, c) => { for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) for (let k = 0; k < 3; k++) data[(y * w + x) * 4 + k] = c[k]; };
+  for (const at of [20, 70]) for (let i = 0; i < 4; i++) fill(at + i * 8, 20, 6, 14, [20, 20, 20]); // two words of four letters
+  fill(150, 20, 48, 48, [30, 120, 220]);                                                             // an icon
+  fill(165, 35, 18, 18, [255, 255, 255]);                                                            // with something on it
+  const found = feed.findThings({ width: w, height: h, data }).sort((a, b) => a.x - b.x);
+  assert.equal(found.map((t) => Math.round(t.w / 10)).join(), '3,3,5');
+  assert.ok(found[2].mask.filter((m) => m).length > 48 * 48, 'the icon is solid');
 });
 
 test('she takes the shiny thing, whole, and leaves a dull one', async () => {

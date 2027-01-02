@@ -11,6 +11,8 @@
   const MIN_SIDE = 0.17;       // of the screen width: smaller things are icons, avatars and buttons
   const MAX_ASPECT = 4.2;
   const MAX_PANELS = 6;
+  const EDGE = 36;             // two neighbouring pixels this different are an edge
+  const THING_MIN = 11, THING_MAX = 200; // a word or an icon, in dp
   const SOLID = 0.85;          // on a desktop, a box filled this much is a photo by itself
   const FRAME = 0.3;           // and one filled less than this is the frame of a window
 
@@ -134,6 +136,51 @@
     }).sort((a, b) => b.w * b.h - a.w * a.h).slice(0, desk ? desk.most : MAX_PANELS);
   }
 
+  // Anything with an outline of its own in a piece of the screen, one pixel to a dp: words, icons, buttons.
+  // Gives { x, y, w, h, mask } with the mask as large as the box. What runs off the piece is left out.
+  function findThings(img) {
+    const { width: w, height: h, data } = img, n = w * h, ink = new Uint8Array(n);
+    const apart = (p, q) => Math.max(Math.abs(data[p] - data[q]), Math.abs(data[p + 1] - data[q + 1]), Math.abs(data[p + 2] - data[q + 2])) > EDGE;
+    for (let y = 0; y < h - 1; y++) {
+      for (let x = 0; x < w - 1; x++) {
+        const i = y * w + x, p = i * 4;
+        if (apart(p, p + 4)) ink[i] = ink[i + 1] = 1;
+        if (apart(p, p + w * 4)) ink[i] = ink[i + w] = 1;
+      }
+    }
+    // The letters of a word are less than this far apart, and its neighbours are further off
+    const near = new Uint8Array(n);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; near[i] = ink[i] | ink[i - 1] | ink[i + 1] | ink[i - w] | ink[i + w]; }
+    const things = [], part = new Int32Array(n), queue = new Int32Array(n);
+    let id = 0;
+    for (let i = 0; i < n; i++) {
+      if (!near[i] || part[i]) continue;
+      let head = 0, tail = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+      id++;
+      queue[tail++] = i;
+      part[i] = id;
+      while (head < tail) {
+        const cur = queue[head++], x = cur % w, y = (cur - x) / w;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        for (const q of [cur - 1, cur + 1, cur - w, cur + w]) if (near[q] && !part[q]) { part[q] = id; queue[tail++] = q; }
+      }
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      if (x0 <= 1 || y0 <= 1 || x1 >= w - 2 || y1 >= h - 2 || Math.min(bw, bh) < THING_MIN || Math.max(bw, bh) > THING_MAX) continue;
+      // Whatever its outline closes in is part of it
+      const mask = new Uint8Array(bw * bh).fill(255), out = [];
+      const leave = (x, y) => { const k = y * bw + x; if (mask[k] && part[(y + y0) * w + x + x0] !== id) { mask[k] = 0; out.push(k); } };
+      for (let x = 0; x < bw; x++) { leave(x, 0); leave(x, bh - 1); }
+      for (let y = 0; y < bh; y++) { leave(0, y); leave(bw - 1, y); }
+      while (out.length) { const k = out.pop(), x = k % bw, y = (k - x) / bw; if (x) leave(x - 1, y); if (x < bw - 1) leave(x + 1, y); if (y) leave(x, y - 1); if (y < bh - 1) leave(x, y + 1); }
+      things.push({ x: x0, y: y0, w: bw, h: bh, mask });
+    }
+    // A label on a button goes with the button
+    return things.filter((a) => !things.some((b) => a !== b && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h));
+  }
+
   // How much of the object's outline lies on the edge of its photo. Something half out of the
   // picture makes a poor find.
   function cutOff(mask, w, h) {
@@ -193,5 +240,5 @@
     return off <= 10;
   }
 
-  global.MagpieFeed = { findPanels, cutOff, fingerprint, sameThing };
+  global.MagpieFeed = { findPanels, findThings, cutOff, fingerprint, sameThing };
 })(typeof window !== 'undefined' ? window : globalThis);
