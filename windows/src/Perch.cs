@@ -57,7 +57,7 @@ namespace Magpie
         const int ShowOff = 3500, Glance = 700, MovingLook = 900, Lost = 25000, Aim = 4000, Choose = 8000, BubbleFor = 5000, Astray = 12000, AnotherDive = 4000;
         const float Changed = 5f, Moving = 1.5f;
         // One photo is a small part of a desktop, so it also counts when this many places in the grid change this much. Something small may be playing, so then she rests longer.
-        const int SomePlaces = 8, PartRest = 3000;
+        const int SomePlaces = 8, PartRest = 3000, Restless = 30000;
         const float PlaceChanged = 24f;
         const int ThumbW = 48, ThumbH = 30;
         const int View = 320;       // dp, as in perch-bird.js
@@ -697,7 +697,8 @@ namespace Magpie
                 bool moving = Pixels.Difference(now, lastThumb) > Moving;
                 lastThumb = now;
                 bool much = Pixels.Difference(now, lookedThumb) >= Changed;
-                if (!much && Pixels.Places(now, lookedThumb, PlaceChanged) < SomePlaces) return;
+                // Now and then she looks round anyway: she may fancy something that was there all along
+                if (!much && Now - lookEnded < Restless && Pixels.Places(now, lookedThumb, PlaceChanged) < SomePlaces) return;
                 // A slow PC gets longer rests
                 bool rested = Now - lookEnded > Math.Max(!much ? PartRest : moving ? MovingLook : 0, 2 * lookTook);
                 if (rested && !looking && !flying && !carrying && !dragging && !leaving && !nestOpen) Look(false);
