@@ -43,6 +43,15 @@ namespace Magpie
 
         static int Clamp(int v, int max) { return Math.Max(0, Math.Min(max, v)); }
 
+        /// <summary>In how many places two grids differ by more than that.</summary>
+        public static int Places(float[] a, float[] b, float more)
+        {
+            if (a == null || b == null || a.Length != b.Length) return int.MaxValue;
+            int n = 0;
+            for (int i = 0; i < a.Length; i++) if (a[i] >= 0 && b[i] >= 0 && Math.Abs(a[i] - b[i]) > more) n++;
+            return n;
+        }
+
         /// <summary>Average difference of two grids, where both have a value (below 0 is none).</summary>
         public static float Difference(float[] a, float[] b)
         {

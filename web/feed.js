@@ -11,6 +11,8 @@
   const MIN_SIDE = 0.17;       // of the screen width: smaller things are icons, avatars and buttons
   const MAX_ASPECT = 4.2;
   const MAX_PANELS = 6;
+  const SOLID = 0.85;          // on a desktop, a box filled this much is a photo by itself
+  const FRAME = 0.3;           // and one filled less than this is the frame of a window
 
   // Which pixels belong to the page itself: exactly flat, in one of the screen's few common colours.
   // Photos hardly ever have two neighbouring pixels exactly alike; pages are nothing but.
@@ -50,8 +52,10 @@
   //   { x, y, w, h, loose }   loose = not a filled rectangle: something cut out on the page's own
   //                           colour, like a ring photographed on white
   // ignore = [{ x, y, w, h }]: places to skip, such as where the magpie herself is sitting.
-  function findPanels(img, ignore = []) {
-    const { width: w, height: h } = img, n = w * h;
+  // desk = { min, most } on a desktop, where a photo is small next to the screen and sits in a window, with other
+  // windows, their frames and the wallpaper round it: its shortest side in pixels of `img`, and how many to give.
+  function findPanels(img, ignore = [], desk = null) {
+    const { width: w, height: h } = img, n = w * h, min = desk ? desk.min : w * MIN_SIDE;
     const page = pageMask(img);
     for (const r of ignore) {
       for (let y = Math.max(0, Math.floor(r.y)); y < Math.min(h, Math.ceil(r.y + r.h)); y++) {
@@ -85,8 +89,17 @@
         // The border row and column are never core, so these cannot run off the picture
         for (const q of [cur - 1, cur + 1, cur - w, cur + w]) if (core[q]) { core[q] = 0; queue[tail++] = q; }
       }
-      if (tail < w * w * 0.004) continue;
+      if (tail < (desk ? min * min * 0.14 : w * w * 0.004)) continue;
       boxes.push({ x0: x0 - 1, y0: y0 - 1, x1: x1 + 2, y1: y1 + 2, area: tail });
+    }
+
+    // The wallpaper and the frame of a window go all the way round the photos in it. They are not pieces of one photo.
+    let solid = [];
+    if (desk) {
+      const fill = (b) => b.area / ((b.x1 - b.x0) * (b.y1 - b.y0));
+      solid = boxes.filter((b) => Math.min(b.x1 - b.x0, b.y1 - b.y0) >= min && fill(b) >= SOLID);
+      const holds = (a, b) => a !== b && a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1;
+      boxes = boxes.filter((b) => !solid.includes(b) && !(Math.min(b.x1 - b.x0, b.y1 - b.y0) >= min && fill(b) < FRAME) && !solid.some((s) => holds(b, s)));
     }
 
     // A photo with a patch of page colour in it can fall apart; put overlapping pieces back together
@@ -105,8 +118,7 @@
       }
     }
 
-    const min = w * MIN_SIDE;
-    boxes = boxes.filter((b) => {
+    boxes = [...solid, ...boxes].filter((b) => {
       const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
       return Math.min(bw, bh) >= min && Math.max(bw, bh) <= Math.min(bw, bh) * MAX_ASPECT;
     });
@@ -119,7 +131,7 @@
       const x0 = Math.max(0, b.x0 - pad), y0 = Math.max(0, b.y0 - pad);
       const x1 = Math.min(w, b.x1 + pad), y1 = Math.min(h, b.y1 + pad);
       return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, loose };
-    }).sort((a, b) => b.w * b.h - a.w * a.h).slice(0, MAX_PANELS);
+    }).sort((a, b) => b.w * b.h - a.w * a.h).slice(0, desk ? desk.most : MAX_PANELS);
   }
 
   // How much of the object's outline lies on the edge of its photo. Something half out of the

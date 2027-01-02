@@ -1,4 +1,6 @@
-# A window with a photo of a gold ring in it, for her to find something in
+# A window with a photo of a gold ring in it, for her to find something in.
+# -Small: as big as a picture in a web shop. -When: the window is empty until that file is there.
+param([switch]$Small, [string]$When)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $photo = New-Object Drawing.Bitmap 640, 440
 $g = [Drawing.Graphics]::FromImage($photo)
@@ -16,5 +18,12 @@ $g.FillEllipse($gold, 220, 120, 190, 190)
 $g.Dispose()
 $form = New-Object Windows.Forms.Form -Property @{ Text = 'Holiday photos'; StartPosition = 'Manual'; Location = '160,120'; ClientSize = '760,560'; BackColor = 'White' }
 $box = New-Object Windows.Forms.PictureBox -Property @{ Image = $photo; Location = '60,60'; Size = '640,440' }
+if ($Small) { $box.SizeMode = 'StretchImage'; $box.Size = '262,180' }
 $form.Controls.Add($box)
+if ($When) {
+  $box.Visible = $false
+  $clock = New-Object Windows.Forms.Timer -Property @{ Interval = 200 }
+  $clock.Add_Tick({ if (Test-Path $When) { $box.Visible = $true; $clock.Stop() } })
+  $clock.Start()
+}
 [Windows.Forms.Application]::Run($form)
